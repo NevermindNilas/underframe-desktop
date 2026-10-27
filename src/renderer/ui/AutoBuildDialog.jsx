@@ -26,6 +26,7 @@ import * as AS from '../../shared/auto-build-settings.js';
 import { arcaneSummary, arcaneSupport, indexArcanes, isArcaneCompatible } from '../../shared/arcanes.js';
 import { nothingToFill } from '../../shared/auto-build.js';
 import { incarnonSummary } from '../../shared/incarnon.js';
+import { PROGENITOR_ELEMENTS, effectiveProgenitor } from '../../shared/stats.js';
 import { isModCompatible, maxRank } from '../../shared/mods.js';
 import { RIVEN_MAX_RANK, isRiven, rivenShortName } from '../../shared/rivens.js';
 import { modeLabel } from '../../shared/fire-modes.js';
@@ -284,7 +285,7 @@ function ConfigRow({ disabled }) {
 
 // ---------- the run ----------
 
-function settingsSummary(s, simTime) {
+function settingsSummary(s, simTime, progenitor = false) {
   const runs10 = AS.runsFor(10, s.sampleSizeMultiplier);
   const lines = [
     `Scores ${METRIC_LABEL[AS.metricOf(s)]} over ${s.simulationTimeSeconds} s simulations, ${runs10} ${runs10 === 1 ? 'run' : 'runs'} per candidate${s.finalRefinementEnabled ? `, then a refinement at ${s.finalRefinementSampleSize} runs` : ''}${s.luckAveragedEnabled ? ', luck averaged' : ''}.`,
@@ -297,7 +298,8 @@ function settingsSummary(s, simTime) {
   lines.push(`Mods: ${mods.join(', ')}.`);
   const el = !s.elementalCandidatesEnabled ? 'no element combinations'
     : s.specificElementalCandidatesEnabled && s.specificElementalTargets.length ? `only ${s.specificElementalTargets.join(', ')}` : 'the weapon\'s usual combinations';
-  lines.push(`Elements: ${el}${s.elementalBlacklistEnabled && s.elementalBlacklist.length ? `; never ${s.elementalBlacklist.join(', ')}` : ''}.`);
+  const element = progenitor && s.progenitorElementEnabled ? `; the Progenitor element too, at its ${progenitor.value}%` : '';
+  lines.push(`Elements: ${el}${s.elementalBlacklistEnabled && s.elementalBlacklist.length ? `; never ${s.elementalBlacklist.join(', ')}` : ''}${element}.`);
   const extra = [
     s.costControlEnabled ? `fits capacity with at most ${s.maxForma} Forma in all (half-rank mods too); Apply sets the Forma it needs` : 'capacity is not checked (Cost Control is off)',
     s.buildForSingleHit ? 'one shot per simulation' : null,
@@ -437,6 +439,9 @@ function ResultView() {
   const weapon = ctx.weaponByName.get(build.weaponName);
   const keptPerks = new Set(incarnonSummary(ctx.data, weapon, build.incarnon));
   const perks = r.incarnon !== undefined ? incarnonSummary(ctx.data, weapon, r.incarnon).filter(p => !keptPerks.has(p)) : [];
+  // The Progenitor element it picked (the Progenitor setting), when it differs from the build's.
+  const oldProgenitor = effectiveProgenitor(weapon, build.progenitor);
+  const progenitor = r.progenitor && oldProgenitor && r.progenitor.element !== oldProgenitor.element ? r.progenitor : null;
   const nothing = !r.runs;
   return (
     <section className={styles.section} aria-labelledby="auto-build-result-heading" data-testid="auto-build-result">
@@ -493,6 +498,11 @@ function ResultView() {
           </ul>
         </>
       ) : null}
+      {r.changed && progenitor ? (
+        <Caption1 as="p" className={styles.line} data-testid="auto-build-progenitor">
+          <InfoRegular aria-hidden="true" /> Progenitor element: {oldProgenitor.element} → {progenitor.element} at {progenitor.value}%. Apply sets it; change it in Options.
+        </Caption1>
+      ) : null}
       {r.changed && perks.length ? (
         <Caption1 as="p" className={styles.line} data-testid="auto-build-perks">
           <InfoRegular aria-hidden="true" /> Incarnon perks: {perks.join(', ')}. Apply sets them with their conditional parts on, as underframe.site does; change them in Options.
@@ -523,6 +533,9 @@ function RunPanel({ keep, setKeep, keepArcane, setKeepArcane }) {
   const weaponName = useApp(s => s.build.weaponName);
   const modeName = useApp(s => s.build.modeName);
   const buffs = useApp(s => (s.build.externalBuffs?.length ?? 0) + (s.build.externalStatuses?.length ?? 0));
+  const ctx = useApp(s => s.ctx);
+  const ownProgenitor = useApp(s => s.build.progenitor);
+  const progenitor = effectiveProgenitor(ctx.weaponByName.get(weaponName), ownProgenitor);
   const settings = AS.effectiveSettings(lib);
   if (ab?.status === 'running') return <Progress />;
   return (
@@ -537,7 +550,7 @@ function RunPanel({ keep, setKeep, keepArcane, setKeepArcane }) {
         {buffs ? ', this build\'s external buffs and target statuses' : ''}. An empty Exilus slot gets a mod only if one adds damage.
       </Caption1>
       <ul className={styles.summary} aria-label="Settings" data-testid="auto-build-summary">
-        {settingsSummary(settings, simTime).map(l => <li key={l}><Body1>{l}</Body1></li>)}
+        {settingsSummary(settings, simTime, progenitor).map(l => <li key={l}><Body1>{l}</Body1></li>)}
       </ul>
       <KeepPicker keep={keep} setKeep={setKeep} keepArcane={keepArcane} setKeepArcane={setKeepArcane} />
     </>
@@ -675,6 +688,18 @@ function ElementsPanel({ locked }) {
           {s.specificElementalCandidatesEnabled ? <TargetListEditor field="specificElementalTargets" label="Element targets" locked={locked} testId="auto-build-targets" /> : null}
         </>
       ) : <Caption1 className={styles.muted}>No element mods are placed, but mods that add Radiation or Magnetic directly can still be chosen.</Caption1>}
+      <Switch
+        label="Progenitor element (Kuva, Tenet and Coda weapons: try every element for the bonus, at its own value)"
+        checked={s.progenitorElementEnabled}
+        disabled={locked}
+        onChange={(_e, d) => set({ progenitorElementEnabled: d.checked })}
+        data-testid="auto-build-progenitor-element"
+      />
+      {s.progenitorElementEnabled ? (
+        <Caption1 className={styles.muted}>
+          Element combinations are tried with each of the {PROGENITOR_ELEMENTS.length} elements, so that step takes longer, and the finished build is checked with each again. Apply sets the element; a build with every slot kept can still run for it alone.
+        </Caption1>
+      ) : null}
       <Switch label="Elemental blacklist" checked={s.elementalBlacklistEnabled} disabled={locked} onChange={(_e, d) => set({ elementalBlacklistEnabled: d.checked })} data-testid="auto-build-element-blacklist" />
       {s.elementalBlacklistEnabled ? (
         <>
@@ -978,7 +1003,7 @@ export function AutoBuildDialog() {
   if (!ready) return null;
   const locked = AS.activeConfig(lib).locked;
   const weapon = ctx.weaponByName.get(build.weaponName);
-  const idle = nothingToFill(build, weapon, keep, keepArcane, ctx.data);
+  const idle = nothingToFill(build, weapon, keep, keepArcane, ctx.data, AS.effectiveSettings(lib));
   const run = () => { if (!idle) actions.startAutoBuild({ keepSlots: [...keep], keepArcane }); };
   const over = done && ab.result.changed ? resultCapacity(ctx, build, ab.result).over : 0;
   return (

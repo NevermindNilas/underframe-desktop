@@ -10,7 +10,7 @@
 
 import { DAMAGE_TYPE_BY_DT, PHYSICAL, combineElements } from './damage.js';
 import { conflictingMod, indexMods, isModCompatible, maxRank, statValue } from './mods.js';
-import { collectModifiers, computeWeaponStats, effectiveProgenitor } from './stats.js';
+import { PROGENITOR_ELEMENTS, collectModifiers, computeWeaponStats, effectiveProgenitor } from './stats.js';
 import { buildEngineInput } from './engine-input.js';
 import {
   arcaneRequirementMet, arcaneMaxRank, arcaneSlotCount, arcanesFor, defaultArcaneOptions, normalizeArcaneEntry, resolveArcanes,
@@ -139,6 +139,9 @@ export function createAutoBuildEnv({ data, weapon, reload = null, build, enemy, 
     // Statuses already on the target: a Cold status lets Primary Frostbite build stacks (as on the site).
     externalStatuses: mergeStatuses(build.externalStatuses ?? [], passives.statuses),
     progenitor: effectiveProgenitor(weapon, build.progenitor),
+    // With the setting on, a Kuva, Tenet or Coda weapon's bonus in every element at its own value (step 2.2 and 7.6),
+    // the build's own first, so a tie keeps it.
+    progenitorChoices: [],
     // The build's Incarnon perks; their conditional defaults read the pick and the buffs, as in the Readout.
     incarnon: build.incarnon ?? null,
     incarnonContext: { modeId: modeName, customFireModes: combinedModes(data, weapon), buffs: build.externalBuffs ?? [] },
@@ -155,6 +158,10 @@ export function createAutoBuildEnv({ data, weapon, reload = null, build, enemy, 
     },
     caches: { signature: new Map(), types: new Map() },
   };
+  if (settings.progenitorElementEnabled && env.progenitor) {
+    const others = PROGENITOR_ELEMENTS.filter(e => e !== env.progenitor.element).map(element => ({ element, value: env.progenitor.value }));
+    env.progenitorChoices = [env.progenitor, ...others];
+  }
   env.blacklist = runBlacklist(settings, { headshot: Boolean(enemy?.headshot) });
   env.pools = candidatePools(env);
   return env;
@@ -215,16 +222,19 @@ export function candidatePools(env) {
 
 /**
  * The element signature of mods on the selected mode (and its child modes): the final elements from the mods and the
- * innate elements, combined the way the simulation combines them. External buffs are left out, as on the site.
+ * innate elements, combined the way the simulation combines them. External buffs are left out, as on the site. A
+ * Progenitor bonus's element counts as innate, as in the simulation (null leaves it out: a mod's own elements).
  */
-export function elementSignature(env, mods) {
-  const key = modsKey(mods);
+export function elementSignature(env, mods, progenitor = env.progenitor) {
+  const extra = progenitor && Number(progenitor.value) > 0 && !PHYSICAL.includes(progenitor.element) ? progenitor.element : null;
+  const key = `${modsKey(mods)}${extra ? `|${extra}` : ''}`;
   const hit = env.caches.signature.get(key);
   if (hit) return hit;
   const m = collectModifiers(mods, env.index.byName, null);
   const out = new Set();
   for (const mode of env.signatureModes) {
     const innate = Object.entries(mode.innate_elements ?? {}).filter(([t, v]) => !PHYSICAL.includes(t) && v > 0);
+    if (extra && !innate.some(([t]) => t === extra)) innate.push([extra, 1]);
     const combined = combineElements([...m.elements.map(([t]) => [t, 1]), ...innate.map(([t]) => [t, 1])]);
     for (const t of Object.keys(combined)) out.add(t);
   }
@@ -251,13 +261,13 @@ function mergeStatuses(a, b) {
 }
 
 /** The selected mode's final damage types with the build's buffs and perks (what element-gated arcanes need). */
-function finalTypes(env, mods, incarnon = env.incarnon) {
-  const key = `${modsKey(mods)}${incarnonKey(incarnon)}`;
+function finalTypes(env, mods, incarnon = env.incarnon, progenitor = env.progenitor) {
+  const key = `${modsKey(mods)}${incarnonKey(incarnon)}${progenitorKey(progenitor)}`;
   const hit = env.caches.types.get(key);
   if (hit) return hit;
   const { modes } = computeWeaponStats(env.weapon, mods, {
     modsByName: env.index.byName, reload: env.reload, targetFaction: env.enemy.faction, arcanes: null, external: env.external,
-    externalStatuses: env.externalStatuses, conditionals: conditionalsFor(env, mods), progenitor: env.progenitor, data: env.data,
+    externalStatuses: env.externalStatuses, conditionals: conditionalsFor(env, mods), progenitor, data: env.data,
     incarnon, incarnonContext: env.incarnonContext,
   });
   const types = (modes.find(x => x.mode_name === env.baseModeName) ?? modes[0])?.finalDamageTypes ?? {};
@@ -270,16 +280,17 @@ function finalTypes(env, mods, incarnon = env.incarnon) {
  * Whether an arcane does something on these mods: element-gated arcanes need their element in the final damage types,
  * or (Primary Frostbite) a Cold status already on the target, the live readout's rule.
  */
-export function arcaneEligible(env, name, mods, incarnon = env.incarnon) {
+export function arcaneEligible(env, name, mods, incarnon = env.incarnon, progenitor = env.progenitor) {
   if (arcaneRequirementMet(name, null, null) || arcaneRequirementMet(name, null, env.externalStatuses)) return true;
-  return arcaneRequirementMet(name, finalTypes(env, mods, incarnon), env.externalStatuses);
+  return arcaneRequirementMet(name, finalTypes(env, mods, incarnon, progenitor), env.externalStatuses);
 }
 
 /**
- * The element targets ("possibilities", docs/port-auto-build.md 3.3), completed with the innate elements they don't
- * consume and without the ones the elemental blacklist blocks. Each is { name, target, numSlots? }.
+ * The element targets ("possibilities", docs/port-auto-build.md 3.3), completed with the innate elements (and the
+ * Progenitor bonus's) they don't consume and without the ones the elemental blacklist blocks. Each is
+ * { name, target, numSlots? }.
  */
-export function elementalTargets(env) {
+export function elementalTargets(env, progenitor = env.progenitor) {
   const s = env.settings;
   const blacklist = s.elementalBlacklistEnabled ? parseTargetList(s.elementalBlacklist, { dropEmpty: true }) : [];
   const { weapon, mode } = env;
@@ -311,7 +322,7 @@ export function elementalTargets(env) {
       add({ name: 'Corrosive Blast', target: ['Blast', 'Corrosive'], numSlots: 4 });
     }
   }
-  const pure = elementSignature(env, Array(SLOT_COUNT).fill(null));
+  const pure = elementSignature(env, Array(SLOT_COUNT).fill(null), progenitor);
   for (const p of list) {
     if (p.name === 'No Element') { p.target = [...pure]; continue; }
     const required = new Set(pure);
@@ -423,7 +434,7 @@ export function candidateInput(env, cand, { maxTime, appStateRef = 1, plain = fa
   // A candidate's own perks (Auto build trying them), else the build's.
   const { modes, incarnon } = computeWeaponStats(env.weapon, cand.mods, {
     modsByName: env.index.byName, reload: env.reload, targetFaction: env.enemy.faction, arcanes, external: env.external,
-    externalStatuses: env.externalStatuses, conditionals, progenitor: env.progenitor, data: env.data,
+    externalStatuses: env.externalStatuses, conditionals, progenitor: cand.progenitor !== undefined ? cand.progenitor : env.progenitor, data: env.data,
     incarnon: cand.incarnon !== undefined ? cand.incarnon : env.incarnon, incarnonContext: env.incarnonContext,
   });
   let weaponStats = modes;
@@ -445,6 +456,7 @@ export function candidateInput(env, cand, { maxTime, appStateRef = 1, plain = fa
 const slotKey = s => (s.isRiven ? `riven:${s.disposition}:${s.rank}:${(s.stats ?? []).map(x => `${x.name}=${x.value}`).join('|')}` : `${s.name}:${s.rank}${s.stacks != null ? `x${s.stacks}` : ''}`);
 const modsKey = mods => mods.map(s => (s ? slotKey(s) : '')).join(',');
 const incarnonKey = incarnon => (incarnonActive(incarnon) ? `|${JSON.stringify(incarnon)}` : '');
+const progenitorKey = p => (p ? `|${p.element}:${p.value}` : '');
 const namesIn = mods => mods.filter(Boolean).map(s => s.name);
 const fmt = n => (Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '—');
 const permutations = list => (list.length <= 1 ? [list] : list.flatMap((x, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map(p => [x, ...p])));
@@ -464,7 +476,7 @@ function* combinations(list, k, start = 0, acc = []) {
  * @param {(p: { percent, step, detail, runs }) => void} [o.onProgress]
  * @param {() => number} [o.now] clock (Date.now)
  * @param {() => number} [o.random] seed source when Luck Averaged is off (Math.random)
- * @returns {Promise<{ mods, arcanes, score, metric, runs, stoppedEarly, log: string[], changed: boolean }>}
+ * @returns {Promise<{ mods, arcanes, incarnon, progenitor, score, metric, runs, stoppedEarly, log: string[], changed: boolean }>}
  */
 export async function runAutoBuild(env, { start, score, signal = null, deadline = Infinity, onProgress = () => {}, now = Date.now, random = Math.random }) {
   const s = env.settings;
@@ -491,13 +503,15 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
   const seedsFor = n => (s.luckAveragedEnabled
     ? Array.from({ length: n }, (_, i) => i + 1)
     : Array.from({ length: n }, () => 1 + Math.floor(random() * 0xfffffffe)));
-  /** Score candidates ({ mods, arcanes }) with n runs each. */
+  /** Score candidates ({ mods, arcanes, incarnon?, progenitor? }) with n runs each. */
   const evaluate = async (cands, n) => {
     checkCancel();
     if (!cands.length) return [];
     const seeds = seedsFor(n);
     totalRuns += cands.length * n;
-    const out = await score(cands.map(c => ({ mods: c.mods, arcanes: c.arcanes, ...(c.incarnon !== undefined ? { incarnon: c.incarnon } : {}), seeds })));
+    const out = await score(cands.map(c => ({
+      mods: c.mods, arcanes: c.arcanes, ...(c.incarnon !== undefined ? { incarnon: c.incarnon } : {}), ...(c.progenitor !== undefined ? { progenitor: c.progenitor } : {}), seeds,
+    })));
     checkCancel();
     return out.map(v => (Number.isFinite(v) ? v : NaN));
   };
@@ -509,7 +523,7 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
   };
 
   const elementalBlacklist = s.elementalBlacklistEnabled ? parseTargetList(s.elementalBlacklist, { dropEmpty: true }) : [];
-  const blocked = mods => elementalBlacklist.length > 0 && blockedByElementalBlacklist(elementSignature(env, mods), elementalBlacklist);
+  const blocked = (mods, progenitor = env.progenitor) => elementalBlacklist.length > 0 && blockedByElementalBlacklist(elementSignature(env, mods, progenitor), elementalBlacklist);
   const fits = mods => !s.costControlEnabled || fitsCapacity(env, mods);
   const conflicts = (name, mods) => Boolean(conflictingMod(name, namesIn(mods), env.index));
   const rankVariants = mod => {
@@ -545,21 +559,25 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
   const arcaneLocked = arcaneSlots === 0 || Boolean(startArcanes[0]);
   const arcaneNames = arcaneLocked ? [] : env.pools.arcanes;
   const withArcane = (cand, name) => ({ ...cand, arcanes: startArcanes.map((a, i) => (i === 0 ? (name ? arcaneEntryFor(env.data, name) : null) : a)) });
-  const eligible = (name, cand) => arcaneEligible(env, name, cand.mods, cand.incarnon);
+  const eligible = (name, cand) => arcaneEligible(env, name, cand.mods, cand.incarnon, cand.progenitor);
   const arcaneOf = cand => cand.arcanes?.[0]?.name ?? null;
   progress(0, 'Initializing', `${emptySlots.length} empty ${emptySlots.length === 1 ? 'slot' : 'slots'} to fill${arcaneLocked ? '' : ' and the arcane slot'}.`);
 
-  // A candidate carries its Incarnon perks: the build's, and those the run picks for empty evolutions.
-  let base = { mods: startMods, arcanes: startArcanes, incarnon: env.incarnon };
+  // A candidate carries its Incarnon perks (the build's, and those the run picks for empty evolutions) and its
+  // Progenitor bonus (the build's, or another element with the setting on).
+  let base = { mods: startMods, arcanes: startArcanes, incarnon: env.incarnon, progenitor: env.progenitor };
   const exilusOpen = !startMods[EXILUS_SLOT] && env.pools.exilus.length > 0;
+  const progenitorOpen = env.progenitorChoices.length > 1;
   if (!emptySlots.length && arcaneLocked && !env.evolution.shouldRun) {
-    if (!exilusOpen) {
+    if (!exilusOpen && !progenitorOpen) {
       progress(100, 'Done', 'Nothing to fill: every mod slot is kept and the arcane slot is filled.');
       return { ...base, score: NaN, metric: env.metric, runs: 0, stoppedEarly: false, log, changed: false };
     }
-    const r = await fillExilus(base, NaN);
+    let r = exilusOpen ? await fillExilus(base, NaN) : { cand: base, score: NaN };
+    if (progenitorOpen) r = await pickProgenitor(r.cand, r.score);
     progress(100, 'Done', `Finished. Best ${env.metric === 'avgDps' ? 'DPS' : 'score'}: ${fmt(r.score)}.`);
-    return { ...r.cand, score: r.score, metric: env.metric, runs: totalRuns, stoppedEarly, log, changed: modsKey(r.cand.mods) !== modsKey(startMods) };
+    const changed = modsKey(r.cand.mods) !== modsKey(startMods) || progenitorKey(r.cand.progenitor) !== progenitorKey(env.progenitor);
+    return { ...r.cand, score: r.score, metric: env.metric, runs: totalRuns, stoppedEarly, log, changed };
   }
 
   // 1.5 Arcane pre-pass: every eligible arcane on the starting build; the ranked list is the fallback order.
@@ -603,7 +621,7 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
     if (cand.mods[EXILUS_SLOT] || timeUp()) return { cand, score };
     const n = runs(30);
     const arcane = arcaneOf(cand);
-    const ok = mods => fits(mods) && !blocked(mods) && (!arcane || arcaneEligible(env, arcane, mods, cand.incarnon));
+    const ok = mods => fits(mods) && !blocked(mods, cand.progenitor) && (!arcane || arcaneEligible(env, arcane, mods, cand.incarnon, cand.progenitor));
     const tries = [];
     for (const mod of env.pools.exilus) {
       const name = mod['Local Name'];
@@ -645,6 +663,31 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
     return { cand: { ...cand, mods: tries[i].mods }, score: scores[i] };
   }
 
+  /**
+   * 7.6 The Progenitor element, with the setting on (not on the site): every other element on the finished build, at
+   * the bonus's own value. A chosen arcane the element no longer allows gives way to the next eligible one (a kept arcane
+   * stays). The best is kept when it scores higher than the build as it is, at the same runs.
+   */
+  async function pickProgenitor(cand, score) {
+    if (timeUp()) return { cand, score };
+    const n = runs(30);
+    // `fallback` is only reached with the arcane open, which the nothing-to-fill path above never has.
+    const tries = env.progenitorChoices
+      .filter(p => p.element !== cand.progenitor.element)
+      .map(p => (arcaneLocked ? { ...cand, progenitor: p } : fallback({ ...cand, progenitor: p })))
+      .filter(c => !blocked(c.mods, c.progenitor));
+    if (!tries.length) return { cand, score };
+    progress(98, `Step 7.6: Progenitor element (${n} samples)`, `Testing ${tries.map(c => c.progenitor.element).join(', ')} against ${cand.progenitor.element}...`);
+    const [now, ...scores] = await evaluate([cand, ...tries], n);
+    const i = argmax(scores);
+    if (i < 0 || !(scores[i] > now)) {
+      progress(null, null, `Progenitor element: ${cand.progenitor.element} stays the best.`);
+      return { cand, score: Number.isFinite(score) ? score : now };
+    }
+    progress(null, null, `Progenitor element: ${cand.progenitor.element} -> ${tries[i].progenitor.element}. ${fmt(now)} -> ${fmt(scores[i])}.`);
+    return { cand: tries[i], score: scores[i] };
+  }
+
   /** Fill empty general slots one at a time with the best greedy candidate (runs(b) per try). */
   const greedyFill = async (cand, b, label) => {
     let cur = cand;
@@ -661,7 +704,7 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
         for (const rank of rankVariants(mod)) {
           const mods = cur.mods.slice();
           mods[slot] = { name, rank };
-          if (!fits(mods) || blocked(mods)) continue;
+          if (!fits(mods) || blocked(mods, cur.progenitor)) continue;
           tries.push({ ...cur, mods, name });
         }
       }
@@ -679,7 +722,7 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
   // 1.55 Secondaries: try Secondary Enervate against the current arcane on a Heat start.
   if (!arcaneLocked && env.weapon.type === 'Secondary' && s.elementalCandidatesEnabled && arcaneNames.includes('Secondary Enervate') && emptySlots.length) {
     const heat = env.pools.elemental
-      .filter(m => elementSignature(env, [{ name: m['Local Name'], rank: maxRank(m) }]).join() === 'Heat' && !conflicts(m['Local Name'], base.mods))
+      .filter(m => elementSignature(env, [{ name: m['Local Name'], rank: maxRank(m) }], null).join() === 'Heat' && !conflicts(m['Local Name'], base.mods))
       .sort((a, b) => maxRank(b) - maxRank(a))[0];
     if (heat) {
       progress(8, 'Step 1.55: Secondary Enervate', `Comparing ${arcaneOf(base) ?? 'no arcane'} with Secondary Enervate on ${heat['Local Name']}...`);
@@ -703,7 +746,7 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
     const probes = [];
     for (const el of ['Heat', 'Cold', 'Toxin', 'Electricity']) {
       const mod = env.pools.elemental
-        .filter(m => elementSignature(env, [{ name: m['Local Name'], rank: maxRank(m) }])[0] === el && !conflicts(m['Local Name'], base.mods))
+        .filter(m => elementSignature(env, [{ name: m['Local Name'], rank: maxRank(m) }], null)[0] === el && !conflicts(m['Local Name'], base.mods))
         .sort((a, b) => maxRank(b) - maxRank(a))[0];
       if (mod) probes.push({ el, cand: fallback(place(base, [{ name: mod['Local Name'], rank: maxRank(mod) }])) });
     }
@@ -712,40 +755,52 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
     if (i >= 0) progress(15, null, `Best base element is ${probes[i].el}.`);
   }
 
-  // 2.2 Compositions: every ordering of 1-3 distinct elemental mods whose final elements equal a target exactly.
-  const targets = elementalTargets(env);
+  // 2.2 Compositions: every ordering of 1-3 distinct elemental mods whose final elements equal a target exactly. With
+  // the Progenitor setting on, each with every Progenitor element (the targets complete with it): the best per target
+  // and size keeps its element, and the zero-mod points are scored too, to choose theirs.
+  const choices = progenitorOpen ? env.progenitorChoices : [env.progenitor];
   const bases = [];
   // The weapon's own elements (no mods at all), as the site compares zero-mod starting points.
   const pure = elementSignature(env, Array(SLOT_COUNT).fill(null));
   const sameSet = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const jobs = [];
   if (!timeUp()) {
-    progress(20, `Step 2.2: Finding best compositions (${runs(10)} samples)`, `Testing ${targets.length} element targets...`);
-    for (const p of targets) {
-      if (p.name === 'No Element') {
-        bases.push({ name: 'No Element', cand: base, target: p.target });
-        continue;
-      }
-      if (pure.length && sameSet(p.target, pure) && !bases.some(b => b.name === p.name && b.zero)) bases.push({ name: p.name, cand: base, target: p.target, zero: true });
-      const from = p.numSlots ?? 1;
-      const to = p.numSlots ?? k;
-      for (let n = from; n <= to; n++) {
-        if (n > emptySlots.length) break;
-        for (const combo of combinations(env.pools.elemental, n)) {
-          for (const perm of permutations(combo)) {
-            const equipped = namesIn(base.mods);
-            let ok = true;
-            const set = [...equipped];
-            for (const mod of perm) {
-              const name = mod['Local Name'];
-              if (equipped.includes(name) || conflictingMod(name, set, env.index)) { ok = false; break; }
-              set.push(name);
+    const targetCount = elementalTargets(env).length;
+    progress(20, `Step 2.2: Finding best compositions (${runs(10)} samples)`, `Testing ${targetCount} element targets${progenitorOpen ? ` with ${choices.length} Progenitor elements` : ''}...`);
+    for (const progenitor of choices) {
+      const from0 = { ...base, progenitor };
+      const pureP = elementSignature(env, Array(SLOT_COUNT).fill(null), progenitor);
+      const zero = p => {
+        if (!progenitorOpen) bases.push({ name: p.name, cand: base, target: p.target, zero: true });
+        else if (!blocked(from0.mods, progenitor)) jobs.push({ p, n: 0, cand: fallback(from0), combo: [] });
+      };
+      const zeroDone = p => bases.some(b => b.name === p.name && b.zero) || jobs.some(j => j.n === 0 && j.p.name === p.name && j.cand.progenitor === progenitor);
+      for (const p of elementalTargets(env, progenitor)) {
+        if (p.name === 'No Element') {
+          zero(p);
+          continue;
+        }
+        if (pureP.length && sameSet(p.target, pureP) && !zeroDone(p)) zero(p);
+        const from = p.numSlots ?? 1;
+        const to = p.numSlots ?? k;
+        for (let n = from; n <= to; n++) {
+          if (n > emptySlots.length) break;
+          for (const combo of combinations(env.pools.elemental, n)) {
+            for (const perm of permutations(combo)) {
+              const equipped = namesIn(base.mods);
+              let ok = true;
+              const set = [...equipped];
+              for (const mod of perm) {
+                const name = mod['Local Name'];
+                if (equipped.includes(name) || conflictingMod(name, set, env.index)) { ok = false; break; }
+                set.push(name);
+              }
+              if (!ok) continue;
+              const cand = place(from0, perm.map(m => ({ name: m['Local Name'], rank: maxRank(m) })));
+              if (!fits(cand.mods) || blocked(cand.mods, progenitor)) continue;
+              if (!sameSet(elementSignature(env, cand.mods, progenitor), p.target)) continue;
+              jobs.push({ p, n, cand: fallback(cand), combo: perm.map(m => m['Local Name']) });
             }
-            if (!ok) continue;
-            const cand = place(base, perm.map(m => ({ name: m['Local Name'], rank: maxRank(m) })));
-            if (!fits(cand.mods) || blocked(cand.mods)) continue;
-            if (!sameSet(elementSignature(env, cand.mods), p.target)) continue;
-            jobs.push({ p, n, cand: fallback(cand), combo: perm.map(m => m['Local Name']) });
           }
         }
       }
@@ -756,7 +811,11 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
       const key = `${j.p.name}_${j.n}`;
       if (Number.isFinite(scores[i]) && (!best.has(key) || scores[i] > best.get(key).score)) best.set(key, { ...j, score: scores[i] });
     });
-    for (const b of best.values()) bases.push({ name: `${b.p.name} (${b.n} ${b.n === 1 ? 'mod' : 'mods'})`, cand: b.cand, target: b.p.target });
+    const nameOf = b => {
+      const name = b.n ? `${b.p.name} (${b.n} ${b.n === 1 ? 'mod' : 'mods'})` : b.p.name;
+      return progenitorOpen ? `${name}, ${b.cand.progenitor.element} Progenitor` : name;
+    };
+    for (const b of best.values()) bases.push({ name: nameOf(b), cand: b.cand, target: b.p.target, zero: b.n === 0 });
     progress(35, null, `${bases.length} starting points: ${bases.map(b => b.name).join(', ')}.`);
   }
   if (!bases.length) bases.push({ name: 'No Element', cand: base, target: pure });
@@ -881,7 +940,7 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
     const n = s.finalRefinementSampleSize;
     progress(97, `Step 7: Final refinement (${n} samples)`);
     const restrict = s.elementalCandidatesEnabled && s.specificElementalCandidatesEnabled && parseTargetList(s.specificElementalTargets).length > 0;
-    const sig = mods => elementSignature(env, mods).join('|');
+    const sig = mods => elementSignature(env, mods, cur.progenitor).join('|');
     bestScore = await one(cur, n);
     for (let iter = 0; iter < REFINEMENT_ITERATIONS; iter++) {
       if (timeUp()) break;
@@ -901,10 +960,10 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
         for (const rank of rankVariants(mod)) {
           const mods = holed.slice();
           mods[slot] = { name, rank };
-          if (!fits(mods) || blocked(mods)) continue;
+          if (!fits(mods) || blocked(mods, cur.progenitor)) continue;
           if (restrict && sig(mods) !== sig(cur.mods)) continue;
           const arcane = arcaneOf(cur);
-          if (arcane && !arcaneEligible(env, arcane, mods, cur.incarnon)) continue;
+          if (arcane && !arcaneEligible(env, arcane, mods, cur.incarnon, cur.progenitor)) continue;
           tries.push({ ...cur, mods, name, rank });
         }
       }
@@ -932,6 +991,13 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
     bestScore = r.score;
   }
 
+  // 7.6 The Progenitor element (not on the site).
+  if (progenitorOpen && !stoppedEarly) {
+    const r = await pickProgenitor(cur, bestScore);
+    cur = r.cand;
+    bestScore = r.score;
+  }
+
   // 8. Final arcane check.
   if (!stoppedEarly && !arcaneLocked) {
     progress(98, `Step 8: Final arcane check (${runs(30)} samples)`);
@@ -942,25 +1008,29 @@ export async function runAutoBuild(env, { start, score, signal = null, deadline 
 
   // 9. Quality-of-life swaps, without simulating.
   progress(99, 'Step 9: Final quality-of-life swaps');
-  cur = qualityOfLifeSwaps(env, cur, locked, { fits, blocked, onSwap: text => progress(null, null, text) });
+  const progenitor = cur.progenitor ?? null;
+  cur = qualityOfLifeSwaps(env, cur, locked, { fits, blocked: mods => blocked(mods, progenitor), onSwap: text => progress(null, null, text) });
 
-  if (blocked(cur.mods)) throw new Error('The final build was rejected by the elemental blacklist.');
+  if (blocked(cur.mods, progenitor)) throw new Error('The final build was rejected by the elemental blacklist.');
   const incarnon = cur.incarnon ?? null;
   const perksChanged = incarnonKey(incarnon) !== incarnonKey(env.incarnon);
-  const changed = modsKey(cur.mods) !== modsKey(startMods) || arcaneOf(cur) !== (startArcanes[0]?.name ?? null) || perksChanged;
+  const changed = modsKey(cur.mods) !== modsKey(startMods) || arcaneOf(cur) !== (startArcanes[0]?.name ?? null) || perksChanged
+    || progenitorKey(progenitor) !== progenitorKey(env.progenitor);
   progress(100, 'Done', `Finished. Best ${env.metric === 'avgDps' ? 'DPS' : 'score'}: ${fmt(bestScore)}.`);
-  return { mods: cur.mods, arcanes: cur.arcanes, incarnon, score: bestScore, metric: env.metric, runs: totalRuns, stoppedEarly, log, changed };
+  return { mods: cur.mods, arcanes: cur.arcanes, incarnon, progenitor, score: bestScore, metric: env.metric, runs: totalRuns, stoppedEarly, log, changed };
 }
 
 /**
  * Whether a run would have nothing to do: every general slot filled and kept (`keep`: a Set of slot indexes), the
- * arcane filled and kept (or no arcane slot at all), and (with `data`) no Incarnon evolution waiting for a perk and no
- * empty Exilus slot that an Exilus mod could fill (step 7.5; the run's blacklist may still rule them all out).
+ * arcane filled and kept (or no arcane slot at all), no Progenitor element to try (`settings` with the setting on, on a
+ * Kuva, Tenet or Coda weapon), and (with `data`) no Incarnon evolution waiting for a perk and no empty Exilus slot that
+ * an Exilus mod could fill (step 7.5; the run's blacklist may still rule them all out).
  */
-export function nothingToFill(build, weapon, keep, keepArcane, data = null) {
+export function nothingToFill(build, weapon, keep, keepArcane, data = null, settings = null) {
   const mods = GENERAL_SLOTS.every(i => build.mods?.[i] && keep.has(i));
   const arcane = !arcaneSlotCount(weapon) || (Boolean(build.arcanes?.[0]) && keepArcane);
   if (!mods || !arcane) return false;
+  if (settings?.progenitorElementEnabled && weapon?.is_progenitor) return false;
   if (!data) return true;
   return !autoEvolution(data, weapon, build.incarnon).shouldRun && (Boolean(build.mods?.[EXILUS_SLOT]) || !exilusCandidates(data, weapon).length);
 }

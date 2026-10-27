@@ -786,6 +786,17 @@ async function checkAutoBuild(app, errors, checks) {
   // A short budget, as the Search tab sets it.
   actions.updateAutoBuildSettings({ sampleSizeMultiplier: 0.2, finalRefinementEnabled: false, timeLimitSeconds: 30 });
 
+  // The Progenitor element switch on the Elements tab, with a real click (then off again: this build is Braton Prime).
+  await realClick(app, $('[data-testid="auto-build-tab-elements"]'), errors, 'Elements tab');
+  const progenitorSwitch = await waitFor(() => $('[data-testid="auto-build-progenitor-element"]'), 2000);
+  if (!progenitorSwitch) errors.push('auto build: no Progenitor element switch on the Elements tab');
+  else {
+    await realClick(app, progenitorSwitch, errors, 'Progenitor element switch');
+    checks.progenitorElementSwitch = await waitFor(() => AS.effectiveSettings(store.get().autoBuildLibrary).progenitorElementEnabled, 2000);
+    if (!checks.progenitorElementSwitch) errors.push('auto build: the Progenitor element switch did not turn the setting on');
+    actions.updateAutoBuildSettings({ progenitorElementEnabled: false });
+  }
+
   // Blacklist Serration through the smart search, with real clicks.
   await realClick(app, $('[data-testid="auto-build-tab-mods"]'), errors, 'Mods tab');
   const box = await waitFor(() => $('[data-testid="auto-build-blacklist-search"]'), 2000);

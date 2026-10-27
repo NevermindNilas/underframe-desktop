@@ -99,6 +99,9 @@ test('settings are clamped and normalised like the site\'s', () => {
   assert.equal(AS.normalizeAutoBuildSettings({ simulationTimeSeconds: 1000, luckAveragedEnabled: 'yes' }, data).simulationTimeSeconds, 300);
   assert.equal(AS.normalizeAutoBuildSettings({ luckAveragedEnabled: 'yes' }, data).luckAveragedEnabled, false, 'only true counts');
   assert.equal(AS.normalizeAutoBuildSettings({ elementalCandidatesEnabled: false, specificElementalCandidatesEnabled: true }, data).specificElementalCandidatesEnabled, false);
+  assert.equal(AS.defaultAutoBuildSettings(data).progenitorElementEnabled, false);
+  assert.equal(AS.normalizeAutoBuildSettings({ progenitorElementEnabled: 'yes' }, data).progenitorElementEnabled, false, 'only true counts');
+  assert.equal(AS.normalizeAutoBuildSettings({ progenitorElementEnabled: true }, data).progenitorElementEnabled, true);
 });
 
 test('runs per evaluation follow max(1, round(base / 5 x multiplier))', () => {
@@ -323,6 +326,66 @@ test('an empty Exilus slot gets an Exilus mod only when it scores higher (not on
   assert.deepEqual(only.mods.slice(0, 8), full.slice(0, 8));
   assert.equal(only.mods[8]?.name, 'Sinister Reach');
   assert.equal(only.changed, true);
+});
+
+/** A scorer that adds `bonus` to every job with this Progenitor element (and counts the jobs per element). */
+function progenitorScorer(element, bonus, seen = new Map()) {
+  const base = fakeScorer();
+  return async jobs => {
+    for (const j of jobs) seen.set(j.progenitor?.element, (seen.get(j.progenitor?.element) ?? 0) + 1);
+    return (await base(jobs)).map((v, i) => v + (jobs[i].progenitor?.element === element ? bonus : 0));
+  };
+}
+
+test('a Progenitor element counts in the element signature and the targets, as innate', { skip }, () => {
+  const heat = { element: 'Heat', value: 40 };
+  const { env } = envFor({}, { weaponName: 'Kuva Karak', build: { progenitor: heat } });
+  const cold = [{ name: 'Cryo Rounds', rank: 5 }, null, null, null, null, null, null, null, null];
+  assert.deepEqual(env.progenitor, heat);
+  assert.deepEqual(AB.elementSignature(env, cold), ['Blast'], 'Cold on a Heat bonus');
+  assert.deepEqual(AB.elementSignature(env, cold, null), ['Cold'], 'the mod\'s own element');
+  assert.deepEqual(AB.elementSignature(env, cold, { element: 'Impact', value: 40 }), ['Cold'], 'a physical bonus adds no element');
+  const viral = AB.elementalTargets(env).find(t => t.name === 'Viral');
+  assert.deepEqual(viral.target, ['Heat', 'Viral'], 'the bonus\'s Heat is not consumed by Viral');
+  assert.deepEqual(AB.elementalTargets(env, { element: 'Toxin', value: 40 }).find(t => t.name === 'Viral').target, ['Viral']);
+  assert.deepEqual(env.progenitorChoices, [], 'off by default');
+  const on = envFor({ progenitorElementEnabled: true }, { weaponName: 'Kuva Karak', build: { progenitor: heat } }).env;
+  assert.deepEqual(on.progenitorChoices.map(p => p.element), ['Heat', 'Impact', 'Cold', 'Electricity', 'Toxin', 'Magnetic', 'Radiation'], 'the build\'s own first');
+  assert.ok(on.progenitorChoices.every(p => p.value === 40), 'the bonus keeps its value');
+  assert.deepEqual(envFor({ progenitorElementEnabled: true }).env.progenitorChoices, [], 'not a Progenitor weapon');
+});
+
+test('with the Progenitor setting on, the search picks the element too (not on the site)', { skip }, async () => {
+  const settings = { finalRefinementSampleSize: 10 };
+  const start = { mods: Array(9).fill(null), arcanes: [null] };
+  // Off: the build's own bonus (the site's default Magnetic 25%) in every job.
+  const off = envFor(settings, { weaponName: 'Kuva Karak' }).env;
+  const seenOff = new Map();
+  const kept = await AB.runAutoBuild(off, { start, score: progenitorScorer('Toxin', 100000, seenOff) });
+  assert.deepEqual(kept.progenitor, { element: 'Magnetic', value: 25 });
+  assert.deepEqual([...seenOff.keys()], ['Magnetic']);
+  // On: every element is tried, and the one that scores best is kept at the bonus's value.
+  const on = envFor({ ...settings, progenitorElementEnabled: true }, { weaponName: 'Kuva Karak' }).env;
+  const seen = new Map();
+  const res = await AB.runAutoBuild(on, { start, score: progenitorScorer('Toxin', 100000, seen) });
+  assert.deepEqual(res.progenitor, { element: 'Toxin', value: 25 });
+  assert.equal(seen.size, 7, [...seen.keys()].join(', '));
+  assert.ok(res.changed);
+  assert.ok(res.log.some(l => /Toxin Progenitor/.test(l)), res.log.join('\n'));
+  // A full build with the arcane kept runs for the element alone.
+  const full = res.mods.map((m, i) => (i === 8 ? m : m ?? { name: 'Serration', rank: 10 }));
+  const arcanes = [res.arcanes[0] ?? { name: 'Primary Merciless', rank: 5 }];
+  const all = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+  const build = { mods: full, arcanes };
+  assert.equal(AB.nothingToFill(build, on.weapon, all, true, null, on.settings), false, 'the element is something to do');
+  assert.equal(AB.nothingToFill(build, on.weapon, all, true, null, off.settings), true);
+  const only = await AB.runAutoBuild(on, { start: build, score: progenitorScorer('Radiation', 100000) });
+  assert.deepEqual(only.mods, full);
+  assert.deepEqual(only.progenitor, { element: 'Radiation', value: 25 });
+  assert.ok(only.changed);
+  const same = await AB.runAutoBuild(on, { start: build, score: progenitorScorer('Magnetic', 100000) });
+  assert.deepEqual(same.progenitor, { element: 'Magnetic', value: 25 });
+  assert.equal(same.changed, false, 'the build\'s own element stays');
 });
 
 test('the search fills empty slots, keeps locks and the Exilus slot, never uses blacklisted mods', { skip }, async () => {

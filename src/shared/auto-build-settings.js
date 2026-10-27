@@ -209,6 +209,8 @@ export function defaultAutoBuildSettings(data) {
     specificElementalTargets: [],
     elementalBlacklistEnabled: false,
     elementalBlacklist: [],
+    // Our own addition: a Kuva, Tenet or Coda weapon's Progenitor element is chosen too (its value is kept).
+    progenitorElementEnabled: false,
     costControlEnabled: false,
     maxForma: 5,
     buildForRawDamage: false,
@@ -241,6 +243,7 @@ export function normalizeAutoBuildSettings(raw, data) {
   s.specificElementalTargets = names(r.specificElementalTargets ?? r.limitedElementalTargets);
   s.elementalBlacklistEnabled = r.elementalBlacklistEnabled === true;
   s.elementalBlacklist = parseTargetList(names(r.elementalBlacklist), { dropEmpty: true }).map(t => t.name);
+  s.progenitorElementEnabled = r.progenitorElementEnabled === true;
   s.costControlEnabled = r.costControlEnabled === true;
   s.maxForma = clamp(Math.round(num(r.maxForma, d.maxForma)), MAX_FORMA.min, MAX_FORMA.max);
   s.buildForStatusDamage = r.buildForStatusDamage === true;

@@ -1816,6 +1816,11 @@ export const actions = {
     (r.arcanes ?? []).forEach((a, i) => { next = M.setArcane(s.ctx, next, i, a ?? null); });
     // The Incarnon perks it picked (with their conditional parts on), when the build had evolutions without one.
     if (r.incarnon !== undefined) next = { ...next, incarnon: r.incarnon };
+    // The Progenitor element it picked (the Progenitor setting), at the bonus's own value.
+    const weapon = s.ctx.weaponByName.get(s.build.weaponName);
+    if (r.progenitor && r.progenitor.element !== effectiveProgenitor(weapon, s.build.progenitor)?.element) {
+      next = { ...next, progenitor: M.normalizeWeaponOptions(s.ctx, weapon, { progenitor: r.progenitor }).progenitor };
+    }
     // Cost Control's Forma plan: the slot polarities that make the result fit, in the same undo step.
     next = M.withFormaPlan(s.ctx, next, r.formaPlan);
     commitBuild(next);

@@ -470,7 +470,7 @@ Stats for each candidate are computed exactly as for the live readout. Every con
 - Companion claws (their own pipeline).
 - Archguns and kitguns (multi-slot arcane products). The app has no archguns; kitguns are unsupported (`isKitgun`).
 - ~~Incarnon evolution selection (Steps 2.7 and 4.3); the app does not model evolutions.~~ Ported with the evolutions (docs/port-incarnon.md section 7).
-- Progenitor element logic; the app does not model the Progenitor bonus.
+- ~~Progenitor element logic; the app does not model the Progenitor bonus.~~ The app models the bonus (docs/port-weapon-stats.md) and has its own optional element step (section 15).
 - AoE targeting modes (hidden on the site too).
 - GPU batching, the external-runner hooks, the `autoBuildProgress` event and the `__lastAutoBuildResult` global.
 - The riven rolls-scan override and "minor tweaks" (they reuse the blacklist, whitelist and stat blacklist, but they are separate features).
@@ -633,7 +633,7 @@ What shipped, and where it differs from the plan in section 9. Sections 1-8 stil
 
 ### 12.2 Decisions
 
-1. **Faithful pipeline for guns** (primaries and secondaries): steps 1.5, 1.55 (Secondary Enervate), 2.1, 2.2, 3, 4, 5, 6, 7, 7.5, 8 and 9, with the site's run counts, progress percentages, pools, targets, the elemental blacklist checks, the refinement rules and the messages. Melee, stances, companions, archguns, kitguns and Progenitor steps stay out (section 8); the Incarnon steps 2.7 and 4.3 were ported later (docs/port-incarnon.md section 7).
+1. **Faithful pipeline for guns** (primaries and secondaries): steps 1.5, 1.55 (Secondary Enervate), 2.1, 2.2, 3, 4, 5, 6, 7, 7.5, 8 and 9, with the site's run counts, progress percentages, pools, targets, the elemental blacklist checks, the refinement rules and the messages. Melee, stances, companions, archguns, kitguns and the site's Progenitor steps stay out (section 8); the Incarnon steps 2.7 and 4.3 were ported later (docs/port-incarnon.md section 7), and the app has its own Progenitor element setting (section 15).
 2. **Common random numbers.** With Luck Averaged on, every evaluation uses seeds 1..n (decision 9.1.2). Results are reproducible: the same build and settings give the same picks, regardless of the number of engines. With it off, seeds are random.
 3. **Locks, as on the site, plus Keep.** Filled slots and a filled arcane slot are locks, and the Exilus slot is never filled. In the dialog the user can untick kept mods (or the arcane) to have them replaced. That is the natural form of "lock a slot": the run's starting build is the build minus the unticked mods. The Exilus mod always stays.
 4. **A result view, then Apply.** The site overwrites the build at once with no preview and no undo. We show the proposed build against the current one (DPS, changed slots with card art) and apply it as one undo step, with the toast's Undo. The site's conditional reset (new mods at max stacks) is the app's default: a slot without `stacks` is at max.
@@ -641,7 +641,7 @@ What shipped, and where it differs from the plan in section 9. Sections 1-8 stil
 6. **Our own time limit** (`timeLimitSeconds`, default 300 s, 10-3600 s), which the site does not have. When it runs out, the search stops where it is, skips the remaining steps (top 3, arcane re-optimisation, refinement, final arcane check), keeps the best build so far (a fill cut short keeps the score of its last step) and says so. Cancel discards everything.
 7. **Where it runs.** A module Web Worker (`auto-build.worker.js`, bundled by Vite) loads the game data itself, starts its own pool of engine workers (nested workers running `engine.worker.js`, separate from the interactive one), runs the search and posts progress. The pool defaults to min(8, logical cores − 1) and caches the app state once per worker. Tasks are at most 10 runs, handed out dynamically. The engine worker has a new `score` request that runs the seeds through the prepared-candidate path (`prepare_canonical_candidate_v1`, falling back to `calculate_dps_wasm`) and returns only the metric's sum and count. Cancel stops the engines at once; the page also terminates the worker after 1.5 s if it has not answered. The packaged app loads it under the app:// CSP (the page policy's `worker-src 'self'` for the module worker, the engine worker's own policy for the nested ones).
 8. **Extra compatibility rules.** The app's mod compatibility lacks a few of the site's rules, so Auto build adds them for its own candidates: Semi-Cannonade mods need `cannonade_compatible`, Split Flights is not offered on the AoE bows, and Sinister Reach only fits beam primaries. Without these rules the first prototype put Semi-Rifle Cannonade on Braton Prime. The picker itself is unchanged.
-9. **Element signature.** It is computed from the mods and the innate elements with the app's own combination order (the same one the simulation uses). The site's helper pairs adjacent primaries instead, which can differ when a pre-combined element sits between them. External buffs are left out, as on the site. Xata's Whisper adds the site's extra targets (Blast, Blast Toxin, Corrosive Blast with 4 mods).
+9. **Element signature.** It is computed from the mods and the innate elements with the app's own combination order (the same one the simulation uses). A Kuva, Tenet or Coda weapon's Progenitor element counts as innate, as in the simulation (since 2026-10-27, section 15). The site's helper pairs adjacent primaries instead, which can differ when a pre-combined element sits between them. External buffs are left out, as on the site. Xata's Whisper adds the site's extra targets (Blast, Blast Toxin, Corrosive Blast with 4 mods).
 10. **Arcane eligibility uses the app's rule**: an element-gated arcane (Frostbite, Blight, Cascadia Flare, Conjunction Voltage) needs its element in the mode's final damage types, external elements included. A Cold status already on the target also lets Primary Frostbite build stacks (the site's rule, for Frostbite only), here and in the live readout (12.7).
 11. **Not ported:**
     - ~~the forced weapon-specific elemental augments (step 4.0.3)~~: ported once conditional elements were simulated (12.6);
@@ -789,3 +789,33 @@ The site never fills the Exilus slot. Users expect Auto build to, so the app add
 
 Few Exilus mods raise simulated damage (as of 2026-10-25: Bhisaj-Bal on Paris Prime; Sinister Reach and Ruinous
 Extension, range, for about 47 guns), so the slot usually stays empty, and the log says why. Most Exilus mods are utility (recoil, ammo, zoom, projectile speed) and the data has no stats for many of them.
+
+## 15. Departure: the Progenitor element (2026-10-27)
+
+A Kuva, Tenet or Coda weapon's Progenitor bonus (`build.progenitor`, default Magnetic 25%) is part of the weapon's
+base in the simulation, so it combines with the mods' elements like an innate element. Auto build can choose its
+element as well as the mods.
+
+- **Setting**: `progenitorElementEnabled` (off by default), "Progenitor element" on the Elements tab. It only acts on
+  Kuva, Tenet and Coda weapons. The bonus keeps its value; only the element changes, to one of `PROGENITOR_ELEMENTS`
+  (Impact, Heat, Cold, Electricity, Toxin, Magnetic, Radiation). `env.progenitorChoices` lists them, the build's own
+  first, so a tie keeps it.
+- **The signature counts the bonus** whether the setting is on or off: `elementSignature(env, mods, progenitor)` adds
+  its element (not Impact) to the innate elements, and `elementalTargets(env, progenitor)` completes the targets with
+  it. On a Heat bonus, Cold reads as Blast and the Viral target is Viral + Heat. The elemental blacklist sees the
+  bonus too. Steps 1.55 and 2.1 classify a mod by its own element (`progenitor` null).
+- **Candidates carry their bonus** (`cand.progenitor`), as they carry Incarnon perks: the scorer, the arcane
+  requirement and the blacklist use it.
+- **Step 2.2** with the setting on: the compositions are built and scored at runs(10) for every element, with targets
+  completed for each one. The best per (target, size) keeps its element, so there are no more starting points than
+  without the setting. The zero-mod points ("No Element", a target equal to the innate elements) are scored too, to
+  choose their element. Starting points are named with it ("Viral (2 mods), Heat Progenitor"). This step does about 7
+  times the work: a whole run took about 1.8 times as long on Kuva Karak (2026-10-27).
+- **Step 7.6**, after the Exilus slot (7.5) and before the final arcane check (8): every other element on the finished
+  build and the build as it is, at runs(30). An arcane the new element no longer allows gives way to the next eligible
+  one (a kept arcane stays). The best is kept only when it scores higher. Log: "Progenitor element: Heat -> Toxin.
+  a -> b." or "Progenitor element: Heat stays the best."
+- **Nothing to fill**: with the setting on, a Progenitor weapon with every slot and the arcane kept still runs, for
+  step 7.6 alone (`nothingToFill(..., settings)`).
+- **Result and Apply**: the result has `progenitor`. The result view says "Progenitor element: Magnetic → Heat at 25%"
+  when it changed, the after-DPS uses it, and Apply writes `build.progenitor` in the same undo step.
