@@ -4,19 +4,19 @@
 
 export const DAMAGE_TYPE_ORDER = [
   'Impact', 'Puncture', 'Slash', 'Heat', 'Cold', 'Electricity', 'Toxin', 'Blast', 'Corrosive', 'Gas', 'Magnetic',
-  'Radiation', 'Viral', 'Void', 'True',
+  'Radiation', 'Viral', 'Void', 'Tau', 'Bind', 'Marrow', 'Rend', 'True',
 ];
 
 export const DAMAGE_TYPE_COLORS = {
   light: {
     Impact: '#5f7286', Puncture: '#8a7340', Slash: '#c03c3c', Heat: '#c45a10', Cold: '#1b7fb0', Electricity: '#7a4fe0',
     Toxin: '#3f8a1c', Blast: '#a86e0a', Corrosive: '#6e8410', Gas: '#13876a', Magnetic: '#2f5fe0', Radiation: '#8f7c00',
-    Viral: '#c0307f', Void: '#6f62c8', True: '#555555',
+    Viral: '#c0307f', Void: '#6f62c8', Tau: '#a3552f', Bind: '#4a7a8c', Marrow: '#7d6b52', Rend: '#a8324f', True: '#555555',
   },
   dark: {
     Impact: '#8fa3b8', Puncture: '#c9b37e', Slash: '#d86b6b', Heat: '#f08a3c', Cold: '#6cc5f0', Electricity: '#b18cff',
     Toxin: '#7bd44a', Blast: '#e8b04a', Corrosive: '#b9d23a', Gas: '#4ed1a5', Magnetic: '#5b8cff', Radiation: '#f3df4a',
-    Viral: '#e05aa9', Void: '#d9d2ff', True: '#f2f2f2',
+    Viral: '#e05aa9', Void: '#d9d2ff', Tau: '#f0a585', Bind: '#86c5d6', Marrow: '#d6c3a5', Rend: '#f07f98', True: '#f2f2f2',
   },
 };
 

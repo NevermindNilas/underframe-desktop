@@ -21,6 +21,9 @@ const DEV_UPDATES = {
   releasePage: false, auto: true, checkedAt: null, releaseUrl: 'https://github.com/NevermindNilas/underframe-desktop/releases/latest',
 };
 
+/** Riven watch outside the desktop app: always off (there is no game capture or OCR in the browser). */
+const DEV_WATCH = { on: false, status: 'off', error: null, lastReadAt: null };
+
 function writeDevBuilds(list) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); } catch { /* storage unavailable */ }
 }
@@ -87,10 +90,26 @@ const fallback = {
     onState: () => {},
   },
   ocr: {
+    engines: [],
+    setEngine: async () => null,
     recognize: async () => ({ error: { code: 'unsupported-platform', message: 'Only available in the desktop app' } }),
     captureGame: async () => ({ error: { code: 'game-not-found', message: 'Only available in the desktop app' } }),
     clipboardImage: async () => ({ error: { code: 'no-image', message: 'Only available in the desktop app' } }),
     openLanguageSettings: async () => false,
+  },
+  // Riven watch and warframe.market need the desktop app (docs/riven-watch-spec.md 2.2).
+  rivenWatch: {
+    start: async () => ({ ...DEV_WATCH }),
+    stop: async () => ({ ...DEV_WATCH }),
+    readNow: async () => ({ error: { code: 'unsupported-platform', message: 'Only available in the desktop app' } }),
+    state: async () => ({ ...DEV_WATCH }),
+    onEvent: () => {},
+  },
+  market: {
+    catalog: async () => ({ error: { code: 'offline', message: 'Only available in the desktop app' } }),
+    rivenAuctions: async () => ({ error: { code: 'offline', message: 'Only available in the desktop app' } }),
+    cancel: async () => ({ cancelled: 0 }),
+    status: async () => ({ backoffUntil: null, unavailable: false }),
   },
   noCardImages: false,
   smokeOcrImage: async () => null,

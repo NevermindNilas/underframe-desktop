@@ -22,13 +22,16 @@ export function checkImageBytes(input) {
   return { bytes };
 }
 
-export function registerOcrIpc(handle) {
-  // PNG/JPEG bytes in, the OCR result out (see recognizeScreenshot in ./index.js).
-  handle('uf:ocr:recognize', async input => {
+/** `engines`: the picked engine (createEngines in ./engine.js). */
+export function registerOcrIpc(handle, engines) {
+  // The engine to read with from now on, Riven watch included; resolves to the one in use.
+  handle('uf:ocr:setEngine', engine => engines.set(engine));
+  // PNG/JPEG bytes in, the OCR result out (see recognizeScreenshot in ./index.js); `engine` for this image only.
+  handle('uf:ocr:recognize', async (input, engine = null) => {
     const checked = checkImageBytes(input);
     if (checked.error) return checked;
     try {
-      return await recognizeScreenshot(checked.bytes);
+      return await recognizeScreenshot(checked.bytes, { engine: engines.resolve(engine) });
     } catch (e) {
       return failure(e);
     }

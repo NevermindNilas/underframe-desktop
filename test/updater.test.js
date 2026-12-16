@@ -85,6 +85,7 @@ test('only the packaged, non-automated Windows app checks; the portable exe only
   assert.equal(updateMode({ packaged: true, automated: false, platform: 'win32', env: { UF_SMOKE: '1' } }), 'off');
   assert.equal(updateMode({ packaged: true, automated: false, platform: 'win32', env: { UF_SCENES: 'C:/shots' } }), 'off');
   assert.equal(updateMode({ packaged: true, automated: false, platform: 'linux', env }), 'off');
+  assert.equal(updateMode({ packaged: true, automated: false, platform: 'linux', env: { APPIMAGE: '/opt/uf.AppImage' } }), 'install');
   assert.equal(updateMode({ packaged: true, automated: false, platform: 'win32', env: { PORTABLE_EXECUTABLE_DIR: 'D:/apps' } }), 'notify');
 });
 

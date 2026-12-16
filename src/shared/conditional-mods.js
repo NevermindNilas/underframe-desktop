@@ -13,6 +13,35 @@ import { emptyExternalTotals } from './external-buffs.js';
 
 const indexCache = new WeakMap();
 
+/**
+ * Exploitation, Death Sender and Final Mercy: weak point damage against enemies open to a Mercy Kill. The data lists
+ * them only as the game's own upgrade (a value at rank 0 plus a step per rank), so their entry is made here. On when
+ * equipped, as on the site; Auto build leaves them out (withoutMercy()).
+ */
+function mercyEntry(mod) {
+  if (mod?.Type !== 'PRIMARY' && mod?.Type !== 'SECONDARY') return null;
+  const row = (mod['Native Upgrade Entries'] ?? []).find(u => u.UpgradeType === 'WEAPON_DAMAGE_IF_GLORY_KILL_WEAKPOINT' && u.OperationType === 'ADD');
+  const base = Number(row?.Value);
+  const step = Number(mod['Native Fusion Power Step']);
+  if (!(base > 0) || !(step >= 0)) return null;
+  return {
+    name: mod['Local Name'], mercy: true, effect: mod.Description ?? '',
+    details: { bonus_type: 'Weak Point Damage', rank_base: base, rank_step: step, max_stacks: 1, trigger: 'On enemies open to Mercy Kills' },
+  };
+}
+
+/** The slots with the Mercy mods' conditional part off: most hits are not on an enemy open to a Mercy Kill. */
+export function withoutMercy(modSlots, data) {
+  const entries = indexConditionalMods(data);
+  return modSlots.map(s => (s && entries.get(s.name)?.[0]?.mercy ? { ...s, stacks: 0 } : s));
+}
+
+/** What a conditional buff is worth at a rank and `n` stacks. */
+function buffValue(b, rank, n) {
+  if (b.rank_base != null) return (b.rank_base + b.rank_step * rank) * n;
+  return b.bonus_per_rank ? b.bonus_per_rank * (rank + 1) * n : Number(b.value ?? 0) * n;
+}
+
 /** Conditional entries by mod name (one mod can have several, e.g. Sentient Surge's crit and status). */
 export function indexConditionalMods(data) {
   if (data && indexCache.has(data)) return indexCache.get(data);
@@ -21,6 +50,10 @@ export function indexConditionalMods(data) {
     if (!c || typeof c.name !== 'string') continue;
     if (!byName.has(c.name)) byName.set(c.name, []);
     byName.get(c.name).push(c);
+  }
+  for (const mod of data?.mods ?? []) {
+    const entry = mercyEntry(mod);
+    if (entry && !byName.has(entry.name)) byName.set(entry.name, [entry]);
   }
   if (data) indexCache.set(data, byName);
   return byName;
@@ -142,7 +175,7 @@ export function modConditionalSummary(slot, data) {
   const stacks = modStacksOf(slot, data);
   const text = (b, n) => {
     const type = b.bonus_type ?? b.type;
-    const v = b.bonus_per_rank ? b.bonus_per_rank * (rank + 1) * n : Number(b.value ?? 0) * n;
+    const v = buffValue(b, rank, n);
     if (type === 'Infinite Ammo') return 'infinite ammo';
     if (type === 'Multiplicative Critical Chance') return `×${Math.round((1 + v) * 100) / 100} Critical Chance`;
     if (type === 'Unique Enemy Vulnerability Multiplier' || (type === 'Damage' && slot.name === 'Double Tap')) return `×${Math.round((1 + v) * 100) / 100} damage`;
@@ -187,7 +220,7 @@ export function resolveModConditionals(modSlots, weapon, data) {
 
 /** Add one buff at `n` stacks into the totals; true when it changed something. */
 export function applyConditionalBuff(t, name, buff, n, rank, weapon) {
-  const value = buff.bonus_per_rank ? buff.bonus_per_rank * (rank + 1) * n : Number(buff.value ?? 0) * n;
+  const value = buffValue(buff, rank, n);
   const type = buff.bonus_type ?? buff.type;
   if (!value || NO_DPS_EFFECT.has(type)) return false;
   // Sentient Barrage's crit applies to the Battacor's charged shot only (computeFireMode adds it there).

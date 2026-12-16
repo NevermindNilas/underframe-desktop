@@ -4,8 +4,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Body1, Subtitle1, makeStyles, tokens } from '@fluentui/react-components';
 import { ImageRegular, ProhibitedRegular } from '@fluentui/react-icons';
-import { store } from '../controller.js';
+import { actions, store } from '../controller.js';
 import { importFromBlob } from '../ocr-import.js';
+import { useApp } from '../hooks.js';
 
 const useStyles = makeStyles({
   overlay: {
@@ -40,6 +41,7 @@ function isTextField(el) {
 export function DropOverlay() {
   const styles = useStyles();
   const [state, setState] = useState(null); // null | 'image' | 'other'
+  const rivenTab = useApp(s => s.ui.appTab === 'riven-watch');
   const depth = useRef(0);
   useEffect(() => {
     const ready = () => store.get().phase === 'ready' && !store.get().dialog;
@@ -65,7 +67,9 @@ export function DropOverlay() {
       setState(null);
       if (!ready()) return;
       const file = [...(e.dataTransfer.files ?? [])].find(f => /^image\//.test(f.type)) ?? null;
-      if (file) importFromBlob(file, 'drop');
+      // On the Riven watch tab a dropped screenshot is read for rivens (docs/riven-watch-spec.md 1).
+      if (file && store.get().ui.appTab === 'riven-watch') actions.readRivenWatchImage({ source: 'drop', blob: file });
+      else if (file) importFromBlob(file, 'drop');
     };
     const paste = e => {
       if (!ready() || !isTextField(document.activeElement)) return;
@@ -76,7 +80,8 @@ export function DropOverlay() {
       if (!image || hasText) return;
       e.preventDefault();
       const file = image.getAsFile();
-      if (file) importFromBlob(file, 'paste');
+      if (file && store.get().ui.appTab === 'riven-watch') actions.readRivenWatchImage({ source: 'paste', blob: file });
+      else if (file) importFromBlob(file, 'paste');
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragover', over);
@@ -95,7 +100,7 @@ export function DropOverlay() {
   return (
     <div className={state === 'image' ? styles.overlay : `${styles.overlay} ${styles.refused}`} role="status">
       {state === 'image' ? <ImageRegular className={styles.icon} aria-hidden="true" /> : <ProhibitedRegular className={styles.icon} aria-hidden="true" />}
-      <Subtitle1>{state === 'image' ? 'Drop a screenshot to import a build' : 'Only images can be imported'}</Subtitle1>
+      <Subtitle1>{state !== 'image' ? 'Only images can be imported' : rivenTab ? 'Drop a screenshot to read the riven' : 'Drop a screenshot to import a build'}</Subtitle1>
       {state === 'image' ? <Body1>It is read on this PC; nothing is uploaded.</Body1> : null}
     </div>
   );

@@ -7,7 +7,7 @@ import { targetStatusesOf } from './sim.js';
 import { normalizeAutoBuildSettings } from '../shared/auto-build-settings.js';
 import { incarnonAfterAutoBuild } from '../shared/incarnon.js';
 import {
-  candidateInput, capacityPlan, chunkJobs, conditionalModStacks, createAutoBuildEnv, formaChanges, meansOf, runAutoBuild,
+  candidateInput, capacityPlan, chunkJobs, createAutoBuildEnv, formaChanges, meansOf, runAutoBuild,
 } from '../shared/auto-build.js';
 
 /** What the pool needs before the search: the app state each worker caches (with the build's target statuses). */
@@ -92,8 +92,6 @@ export async function runAutoBuildJob({ ctx, build, start, settings: rawSettings
     progenitor: result.progenitor ?? null,
     formaPlan: plan ? formaChanges(env, plan) : [],
     planCapacity: plan ? { used: plan.used, capacity: plan.capacity, added: plan.added } : null,
-    // Conditional mods (Galvanized and the like) are scored at the stacks their slots assume (max for new ones).
-    conditionalMods: conditionalModStacks(data, result.mods),
     score: result.score,
     metric: result.metric,
     runs: result.runs,

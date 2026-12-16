@@ -7,6 +7,7 @@ import { ARCANE_SLOT, EXILUS_SLOT, resolvePresetName } from './model.js';
 import { recognizeBuild } from '../shared/build-recognition.js';
 import * as O from './ocr-import.js';
 import { syntheticScreenshot } from './synthetic-shot.js';
+import { handleFrame, setMarketStandIn } from './riven-watch-flow.js';
 import { waitFor } from './smoke.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -49,6 +50,59 @@ export function equipFullBuild(actions) {
   actions.equipMod(EXILUS_SLOT, EXILUS_MOD[0], EXILUS_MOD[1], { focus: false });
   actions.equipArcane(ARCANE);
   actions.closePicker({ focus: false });
+}
+
+/** One OCR line of a word or a few, as Windows OCR gives it (for the Riven watch scenes). */
+const ocrLine = (text, x, y, h = 12) => {
+  let at = x;
+  return { text, pass: 'full', words: text.split(' ').map(t => { const w = { text: t, x: at, y, w: t.length * h * 0.6, h }; at += w.w + h * 0.4; return w; }) };
+};
+
+/** A riven card's OCR lines, centred on x: its name, its stat lines, then MR. */
+const rivenCardLines = (x, title, stats) => [
+  ocrLine(title, x - title.length * 4, 194, 16),
+  ...stats.map((t, i) => ocrLine(t, x - t.length * 3.6, 250 + i * 40)),
+  ocrLine('MR 12', x - 15, 250 + stats.length * 40 + 20),
+];
+
+/**
+ * Riven watch frames for the scenes (docs/riven-watch-spec.md 1), drawn as Windows OCR would read an 860x540 Cycle
+ * screen of Braton rivens at rank 8: the Cycle screen with the current roll alone (CYCLE FOR 1,400, LOCK TRAIT),
+ * then the cycle result with the new roll beside it (CONFIRM, FITS IN, SHOW RANKED ticked).
+ */
+export function rivenWatchFrames(now = Date.now()) {
+  const current = rivenCardLines(200, 'Braton Critatox', ['+229.5% Critical Chance', '+128.3% Multishot', '-37.1% Zoom']);
+  const next = rivenCardLines(620, 'Braton Critacron', ['+183.2% Critical Chance', '+144.9% Critical Damage', '+104.6% Multishot', '-51.2% Zoom']);
+  const base = { width: 860, height: 540 };
+  return {
+    cycle: { ...base, at: now, lines: [...current, ocrLine('LOCK TRAIT', 150, 500), ocrLine('CYCLE FOR 1,400', 330, 500)] },
+    result: {
+      ...base, at: now + 1000,
+      lines: [...current, ...next, ocrLine('CONFIRM', 380, 505), ocrLine('FITS IN', 770, 360), ocrLine('BRATON PRIME', 760, 440), ocrLine('SHOW RANKED ☑', 740, 515)],
+    },
+  };
+}
+
+/**
+ * A stand-in for warframe.market (main's answer shapes) for the Riven watch scenes: the catalogue's Braton and asking
+ * prices for the two rolls of rivenWatchFrames(), shaped like the live search answers (2026-10-27) with made-up
+ * sellers. No network.
+ */
+export function sceneMarket() {
+  const row = (price, status, rerolls, slugs, negative = 'zoom', rank = 8) => ({
+    id: `scene-${price}`, price, direct: true, status, seller: `seller${price}`, rank, rerolls, mr: 12, polarity: 'madurai', name: 'critacron',
+    attributes: [...slugs.map(slug => ({ slug, value: 100, positive: true })), { slug: negative, value: -30, positive: false }], updated: '2026-10-27T12:00:00Z',
+  });
+  const two = ['critical_chance', 'multishot'];
+  const three = ['critical_chance', 'critical_damage', 'multishot'];
+  const answers = {
+    [two.join(',')]: [row(60, 'ingame', 4, two), row(85, 'offline', 12, two), row(90, 'online', 2, two), row(120, 'offline', 30, two), row(150, 'offline', 7, two), row(400, 'offline', 1, [...two, 'heat_damage'])],
+    [three.join(',')]: [row(250, 'ingame', 6, three), row(300, 'offline', 15, three), row(320, 'offline', 9, three), row(450, 'online', 22, three), row(30, 'offline', 0, three, 'zoom', 0)],
+  };
+  return {
+    catalog: async () => ({ weapons: [{ slug: 'braton', name: 'Braton', group: 'primary', rivenType: 'rifle' }], attributes: [], fetchedAt: Date.now() }),
+    rivenAuctions: async q => ({ auctions: answers[[...(q?.positives ?? [])].sort().join(',')] ?? [], fetchedAt: Date.now(), cached: false }),
+  };
 }
 
 /** A recorded OCR result from the test fixtures (text only) and a synthetic screenshot for it. */
@@ -648,6 +702,32 @@ export async function runScenes(app) {
       actions.updateAutoBuildSettings({ sampleSizeMultiplier: 3, finalRefinementEnabled: true });
       await settle();
     }
+
+    // 40. Riven watch (docs/riven-watch-spec.md 1): the empty tab with its three steps, then a cycle read from frames
+    // made from the riven card fixture: both rolls graded, the verdict and the history (prices are offline here).
+    actions.setAppTab('riven-watch');
+    blur();
+    await shot('40-riven-watch-empty', { wait: 500, expect: '[data-testid="riven-watch-empty"]' });
+    const frames = rivenWatchFrames();
+    handleFrame(frames.cycle);
+    handleFrame(frames.result);
+    blur();
+    await shot('40b-riven-watch-cycle', {
+      wait: 900,
+      expect: () => $('[data-testid="riven-watch-card-before"]') && $('[data-testid="riven-watch-card-after"]') && $('[data-testid="riven-watch-verdict"]') && $$('[data-testid="riven-watch-history"] li').length === 1,
+    });
+    // 40c. The same cycle priced through a stand-in for warframe.market: the price blocks with their listings, and
+    // the verdict weighing the prices.
+    setMarketStandIn(sceneMarket());
+    blur();
+    await shot('40c-riven-watch-prices', {
+      wait: 600,
+      expect: () => ['before', 'after'].every(side => /~\s*\d/.test($(`[data-testid="riven-watch-card-${side}"]`)?.textContent ?? '')),
+    });
+    setMarketStandIn(null);
+    actions.clearRivenWatchHistory();
+    actions.setAppTab('builds');
+    await settle();
 
     if (size === 'wide') {
       // 34. The stacked layout: 1920x1080 at 200% zoom: the Readout first, then scrolled to the slots.

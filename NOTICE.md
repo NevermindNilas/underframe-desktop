@@ -26,6 +26,12 @@ Installers and portable executables built from this repository bundle the
 `core/` contents with the Underframe developer's permission. That permission
 does not extend to the core when redistributed separately.
 
+## Third-party software in the app
+
+Text recognition uses [tesseract.js](https://github.com/naptha/tesseract.js) and the
+[Tesseract OCR](https://github.com/tesseract-ocr/tesseract) engine and English
+language data, all under the Apache License 2.0.
+
 ## Warframe
 
 Warframe, its names, game data and related assets are the property of

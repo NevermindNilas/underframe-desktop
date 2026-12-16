@@ -20,6 +20,7 @@ import { arcaneEntry, parseQuery, searchEntries, sortResults } from '../../share
 import { modIndexFor } from '../gallery-model.js';
 import { BAND_LABEL, appliedParts, bandOf, itemProblems, mergeWithCurrent, pickConflict } from '../ocr-review.js';
 import * as O from '../ocr-import.js';
+import { ENGINE_NAMES, otherEngine } from '../ocr-engine.js';
 import { uf } from '../platform.js';
 import { ArtImage, useCards, useTextCards } from './art.jsx';
 
@@ -118,7 +119,7 @@ function Privacy() {
   return (
     <Caption1 className={styles.privacy}>
       <LockClosedRegular aria-hidden="true" />
-      Screenshots are read on this PC with Windows' built-in text recognition. Nothing is uploaded, and the image isn't saved.
+      Screenshots are read on this PC with built-in text recognition. Nothing is uploaded, and the image isn't saved.
     </Caption1>
   );
 }
@@ -354,6 +355,7 @@ function Screenshot({ ocr, numbered, active, onActive }) {
         <Caption1 style={{ fontVariantNumeric: 'tabular-nums', minWidth: 40, textAlign: 'center' }}>{Math.round(zoom * 100)}%</Caption1>
         <Tooltip content="Zoom in" relationship="label"><Button size="small" appearance="subtle" icon={<ZoomInRegular />} disabled={zoom >= 4} onClick={() => setZoom(z => Math.min(4, z + 0.5))} /></Tooltip>
         <ToggleButton size="small" appearance="subtle" checked={Boolean(ocr.showUnmatched)} onClick={() => O.toggleUnmatched(!ocr.showUnmatched)}>Show unrecognised text</ToggleButton>
+        <ReadAgain ocr={ocr} />
       </div>
       <div
         className={styles.shotScroll}
@@ -527,6 +529,17 @@ function Progress({ ocr }) {
   );
 }
 
+/** "Read again with Tesseract" (or Windows OCR): the same image, for comparing. Only where there are two. */
+function ReadAgain({ ocr }) {
+  const other = otherEngine(ocr.engine);
+  if (!other || !ocr.canReread) return null;
+  return (
+    <Tooltip content={`This was read with ${ENGINE_NAMES[ocr.engine]}. Changes made in this review are lost.`} relationship="description">
+      <Button size="small" onClick={() => O.readWith(other)} data-testid="ocr-read-again">Read again with {ENGINE_NAMES[other]}</Button>
+    </Tooltip>
+  );
+}
+
 function ErrorState({ ocr }) {
   const styles = useStyles();
   const e = ocr.error;
@@ -541,6 +554,7 @@ function ErrorState({ ocr }) {
           {e.actions.includes('choose-file') ? <Button size="small" onClick={() => O.chooseFile()}>Choose another file</Button> : null}
           {e.actions.includes('settings') ? <Button size="small" onClick={() => uf.ocr?.openLanguageSettings?.()}>Open language settings</Button> : null}
           {e.actions.includes('retry') ? <Button size="small" onClick={() => O.retry()}>Try again</Button> : null}
+          <ReadAgain ocr={ocr} />
           {e.actions.includes('show-text') && ocr.lines?.length ? <Button size="small" onClick={() => setShowText(v => !v)}>{showText ? 'Hide recognised text' : 'Show recognised text'}</Button> : null}
         </MessageBarActions>
       </MessageBar>

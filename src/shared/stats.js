@@ -1,10 +1,11 @@
 // Modded weapon stats per fire mode, in the shape the Underframe engine consumes as `weaponStats`.
-import { DAMAGE_TYPE_BY_DT, PHYSICAL, combineElements } from './damage.js';
+import { DAMAGE_TYPE_BY_DT, PHYSICAL, TAU_PHYSICAL, combineElements } from './damage.js';
 import { resolveFaction, baneFamilyOfStat } from './factions.js';
 import { statValue } from './mods.js';
 import { arcaneModifiersFor } from './arcanes.js';
 import { emptyExternalTotals, externalModifiers, mergeExternalTotals } from './external-buffs.js';
 import { addRivenModifiers } from './rivens.js';
+import { captureMode, finishSnapshots, needsCallbackSnapshots, rawOperands } from './callback-snapshot.js';
 import { applyIncarnonToModes, incarnonActive, incarnonEffects, incarnonElements, incarnonFor, incarnonStates } from './incarnon.js';
 
 const STATUS_DURATION_BASE_SECONDS = 6;
@@ -78,6 +79,30 @@ export function quantizeCritMultiplier(value) {
   return snap(Math.round(value * CRIT_MULTIPLIER_STEPS) / CRIT_MULTIPLIER_STEPS);
 }
 
+const KINBOUND_SET = new Set(['Kinbound Hornet Strike', 'Kinbound Gunslinger']);
+
+/** The Kinbound set: both mods together make each other's stats 25% stronger. */
+export function kinboundMultiplier(modSlots) {
+  const names = new Set((modSlots ?? []).filter(s => s && !s.isRiven && KINBOUND_SET.has(s.name)).map(s => s.name));
+  return names.size === KINBOUND_SET.size ? 1.25 : 1;
+}
+
+/**
+ * Merge Sensate mods' Tau with a modded physical type (Impact: Bind, Puncture: Marrow, Slash: Rend), in place: the
+ * first type with a bonus that the mode deals of its own. Without one, the Tau stays Tau.
+ */
+function mergeTau(raw, native, m, base) {
+  if (!(m.sensateTau > 0)) return;
+  const physical = m.tauPhysical.find(t => native[t] > 0 && raw[t] > 0);
+  const tau = Math.min(raw.Tau ?? 0, base * m.sensateTau);
+  if (!physical || !(tau > 0)) return;
+  const type = TAU_PHYSICAL[physical];
+  raw[type] = (raw[type] ?? 0) + raw[physical] + tau;
+  delete raw[physical];
+  if (raw.Tau - tau > 1e-8) raw.Tau -= tau;
+  else delete raw.Tau;
+}
+
 /** Sum every equipped mod's stats into additive buckets. Elemental sources keep their slot order. */
 export function collectModifiers(modSlots, modsByName, targetFaction) {
   const m = {
@@ -88,11 +113,15 @@ export function collectModifiers(modSlots, modsByName, targetFaction) {
     chargeRate: 0, range: 0, beamLength: 0, projectileSpeed: 0, blastRadius: 0, flatBlastRadius: 0, bodyshot: 0,
     flatStatusChance: 0, flatMagazine: 0, followThrough: 0, projectileExplosionChance: 0, nonCritDamage: 0,
     elements: [], unhandled: [],
+    // Sensate mods' Tau (a fraction of the base), and the physical types with a positive bonus, in slot order: the first
+    // one the weapon deals takes the Tau (mergeTau()).
+    sensateTau: 0, tauPhysical: [],
     // Set by a mod that locks the stat (Semi-Cannonade: fire rate; Acuity: multishot). The lock holds against every
     // source, external buffs and arcanes included, as on underframe.site.
     fireRateLocked: false, multishotLocked: false,
   };
   const bane = resolveFaction(targetFaction)?.bane;
+  const kinbound = kinboundMultiplier(modSlots);
 
   for (const slot of modSlots) {
     // A riven is not in data.mods: its stats go to the buckets here, in slot order (docs/port-rivens.md 3).
@@ -103,7 +132,7 @@ export function collectModifiers(modSlots, modsByName, targetFaction) {
     if (description.includes(FIRE_RATE_LOCK)) m.fireRateLocked = true;
     if (description.includes(MULTISHOT_LOCK)) m.multishotLocked = true;
     for (const stat of mod.Stats ?? []) {
-      const v = statValue(stat, slot.rank);
+      const v = statValue(stat, slot.rank) * (KINBOUND_SET.has(slot.name) ? kinbound : 1);
       switch (stat.UpgradeType) {
         case 'WEAPON_DAMAGE_AMOUNT': m.damage += v; break;
         case 'WEAPON_FIRE_ITERATIONS': m.multishot += v; break;
@@ -139,8 +168,13 @@ export function collectModifiers(modSlots, modsByName, targetFaction) {
           break;
         case 'WEAPON_PERCENT_BASE_DAMAGE_ADDED': {
           const type = DAMAGE_TYPE_BY_DT[stat.DamageType];
-          if (PHYSICAL.includes(type)) m.physical[type] += v;
-          else if (type) m.elements.push([type, v]);
+          if (PHYSICAL.includes(type)) {
+            m.physical[type] += v;
+            if (v > 0) m.tauPhysical.push(type);
+          } else if (type) {
+            m.elements.push([type, v]);
+            if (type === 'Tau' && v > 0 && slot.name.startsWith('Sensate ')) m.sensateTau += v;
+          }
           break;
         }
         default:
@@ -204,7 +238,7 @@ function lateElements(innate, innateTotal, combining) {
  * base crit multiplier, elements, crit from status and status from crit, accuracy, the engine's per-mode fields).
  */
 export function computeFireMode(mode, m, reload, weapon = null, ext = null, more = {}) {
-  const { normal = null, progenitor = null, incarnon = null, perks = null, coFactor = 100, disableAmmo = false } = more;
+  const { normal = null, progenitor = null, incarnon = null, perks = null, coFactor = 100, disableAmmo = false, capture = null } = more;
   const own = mode.innate_elements ?? {};
   const ownTotal = Object.values(own).reduce((a, b) => a + b, 0) || Number(mode.base_damage) || 0;
   // A Progenitor bonus (Kuva, Tenet, Coda weapons) adds its element to the base, so every mod scales it.
@@ -234,6 +268,7 @@ export function computeFireMode(mode, m, reload, weapon = null, ext = null, more
     ...lateElements(innate, innateTotal, ext?.externalCombiningElements),
   ];
   Object.assign(raw, combineElements(ordered));
+  mergeTau(raw, own, m, innateTotal);
   // External (non-combining) elements join after combination.
   for (const { element, value } of [...(ext?.externalElements ?? []), ...(ext?.nourishElements ?? []), ...(ext?.plunderElements ?? [])]) {
     const add = innateTotal * Number(value);
@@ -286,6 +321,11 @@ export function computeFireMode(mode, m, reload, weapon = null, ext = null, more
   baseCritChance += critFromStatus;
   const finalCritChance = critChanceOf(baseCritChance);
   // Each pellet rolls for status; a beam's status chance is per tick and is not combined over its beams.
+  // Toxic Lash and Xata's Whisper: the engine works their hits out from what went into this mode.
+  capture?.set(mode.mode_name, captureMode({
+    weapon, mode, ext, raw: more.raw, progenitor: progenitorBonus > 0 ? progenitor : null, baseStatus, critMultiplier: finalCritMultiplier,
+    types: Object.keys(quantized).length ? quantized : raw, total: innateTotal, damageMultiplier, staticBase: 1 + m.damage, extraMultiplier: shotScale,
+  }));
   const aggregatedStatus = mode.is_beam ? perProjectileStatus
     : perProjectileStatus < 1 && finalMultishot > 0 ? 1 - (1 - perProjectileStatus) ** Math.max(1, finalMultishot)
       : perProjectileStatus;
@@ -655,14 +695,24 @@ function statsWithPerks(weapon, modSlots, { modsByName, reload, targetFaction, a
   const incarnon = data ? (data.incarnons ?? []).find(i => i.name === weapon.name) ?? null : null;
   // Any mode that costs no ammo (Penta's fire patch) turns accurate ammo off for the weapon, as on the site.
   const disableAmmo = prepared.some(m => m.ammo_cost === 0 || (typeof m.ammo_cost === 'number' && m.ammo_cost <= 0 && m.disable_accurate_ammo));
-  const more = mode => ({ normal, progenitor, incarnon, perks, coFactor: coFactorOf(data, weapon, mode), disableAmmo });
+  const capture = needsCallbackSnapshots(ext) ? new Map() : null;
+  const kinbound = capture ? kinboundMultiplier(modSlots) : 1;
+  const operands = capture ? rawOperands(modSlots, modsByName, slot => (KINBOUND_SET.has(slot.name) ? kinbound : 1)) : null;
+  const more = (mode, arcaneStatus = 0) => ({
+    normal, progenitor, incarnon, perks, coFactor: coFactorOf(data, weapon, mode), disableAmmo,
+    ...(capture ? { capture, raw: { operands, perks, statusChance: (external?.statusChance ?? 0) + arcaneStatus } } : {}),
+  });
   const modes = prepared.map(mode => {
     const plain = computeFireMode(mode, withExternal, reload, weapon, ext, more(mode));
     if (!arcanes?.entries?.length) return plain;
     // Arcanes never change which elements a mode deals, so the plain mode's damage types decide.
     const extra = arcaneModifiersFor(arcanes, plain.finalDamageTypes, externalStatuses);
-    return Object.keys(extra).length ? computeFireMode(mode, addModifiers(withExternal, extra), reload, weapon, ext, more(mode)) : plain;
+    return Object.keys(extra).length ? computeFireMode(mode, addModifiers(withExternal, extra), reload, weapon, ext, more(mode, extra.statusChance ?? 0)) : plain;
   });
+  if (capture) {
+    const snapshots = finishSnapshots(weapon, capture);
+    for (const mode of modes) mode.sharedDamageSnapshot = snapshots.get(mode.mode_name);
+  }
   applyScriptedHeatFields(weapon, modSlots, modes, progenitor);
   // The Shedu's pulse when its magazine empties, with the weapon's mods, on every mode.
   const pulse = weapon.name === 'Shedu' ? weapon.native_empty_magazine_pulse : null;

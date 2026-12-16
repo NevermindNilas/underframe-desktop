@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as M from '../src/renderer/model.js';
-import { recognizeRivens, matchRivenStat } from '../src/shared/riven-recognition.js';
+import { recognizeRivens, matchRivenStat, cleanStatText, ocrRows } from '../src/shared/riven-recognition.js';
 import { effectiveValue, rivenLines, validateRiven } from '../src/shared/rivens.js';
 
 const coreDir = fileURLToPath(new URL('../core/', import.meta.url));
@@ -71,6 +71,14 @@ test('lost signs follow the layout: with four stats the last is the negative', {
   assert.deepEqual(r.riven.stats.map(s => Math.sign(s.value)), [1, 1, 1, -1]);
 });
 
+test('a stat line that lost its name is listed as unread, never dropped silently', { skip }, () => {
+  const { data, braton } = real();
+  // Tesseract on a real card with the mouse pointer over "Multishot".
+  const [r] = recognizeRivens(ocrOf(['Braton Critatox', '+104.8% Fire Rate', '+138.6% Mu', '-44.2% Reload Speed']), data, braton);
+  assert.deepEqual(r.stats.map(s => s.shown), ['+104.8%', '-44.2%']);
+  assert.deepEqual(r.unread, ['+138.6% Mu']);
+});
+
 test('a riven named for another weapon says so, and unknown text is listed', { skip }, () => {
   const { data, braton } = real();
   const [r] = recognizeRivens(ocrOf(['Lanka Critatox', '+120% Critical Chance', '+90% Multishot', '+40% Wobble Factor']), data, braton);
@@ -89,4 +97,28 @@ test('stat names match the game\'s wording and OCR slips, short ones only when e
   assert.equal(recog('Electricity'), 'ElectricityDamage');
   assert.equal(recog('Gass'), null);
   assert.equal(matchRivenStat('', []), null);
+});
+
+test('OCR look-alikes on stat rows (docs/riven-watch-spec.md 2.1): "0/0", "xl .32", split numbers, a lock icon', () => {
+  assert.equal(cleanStatText('+152.30/0 Critical Chance'), '+152.3% Critical Chance');
+  assert.equal(cleanStatText('+98.7 o/o Multishot'), '+98.7% Multishot');
+  assert.equal(cleanStatText('xl .32 Damage to Grineer'), 'x1.32 Damage to Grineer');
+  assert.equal(cleanStatText('x1 .15 Damage to Corpus'), 'x1.15 Damage to Corpus');
+  assert.equal(cleanStatText('+1 15.4% Multishot'), '+115.4% Multishot');
+  assert.equal(cleanStatText('O +152.3% Critical Chance'), '+152.3% Critical Chance');
+  assert.equal(cleanStatText('@-41.6% Zoom'), '-41.6% Zoom');
+  assert.equal(cleanStatText('xO.88 Damage to Corpus'), 'x0.88 Damage to Corpus');
+  assert.equal(cleanStatText('+1.8 Punch Through'), '+1.8 Punch Through', 'a clean row stays as it is');
+  assert.equal(ocrRows([{ text: 'Braton Critatox', words: [{ text: 'Braton', x: 0, y: 0, w: 60, h: 14 }, { text: 'Critatox', x: 66, y: 0, w: 70, h: 14 }] }])[0].words.length, 2);
+});
+
+test('the slips read as stats, signs kept; lines of other passes only when asked for', { skip }, () => {
+  const { data, braton } = real();
+  const [r] = recognizeRivens(ocrOf(['Braton Critatox', 'O +152.30/0 Critical Chance', '+9 8.7% Multishot', 'xl .15 Damage to Grineer', '-41.6% Zoom']), data, braton);
+  assert.deepEqual(rivenLines(r.riven), ['+152.3% Critical Chance', '+98.7% Multishot', '×1.15 Damage vs. Grineer', '−41.6% Zoom']);
+  assert.deepEqual(r.stats.map(s => s.negative), [false, false, false, true]);
+  const riven = ocrOf(['+152.3% Critical Chance', '+98.7% Multishot']);
+  riven.lines = riven.lines.map(l => ({ ...l, pass: 'riven' }));
+  assert.deepEqual(recognizeRivens(riven, data, braton), []);
+  assert.equal(recognizeRivens(riven, data, braton, { passes: ['full', 'riven'] }).length, 1);
 });

@@ -133,6 +133,64 @@ export function brightTextFilter(bgra, { threshold = 168, soft = 40 } = {}) {
   return out;
 }
 
+/** Ink darker than this belongs to a shape (brightTextFilter() output: 0 is ink, 255 paper). */
+const INK = 160;
+
+/**
+ * Erase every shape in a filtered image that is too big for a letter or a few joined ones: card frames, weapon art and
+ * the arcane's ring. Tesseract takes those for text or a page's structure and misses the names beside them (Windows OCR
+ * doesn't need this). `textHeight` is a text line's height in this image. Changes `bgra` in place and returns it.
+ */
+export function eraseArt(bgra, width, height, textHeight) {
+  const maxH = textHeight * 1.5;
+  const maxW = textHeight * 2.5;
+  const seen = new Uint8Array(width * height);
+  const stack = new Int32Array(width * height);
+  for (let start = 0; start < seen.length; start++) {
+    if (seen[start] || bgra[start * 4] >= INK) continue;
+    let n = 0, done = 0, x0 = width, x1 = 0, y0 = height, y1 = 0;
+    stack[n++] = start;
+    seen[start] = 1;
+    // `stack` keeps every pixel of the shape, so it can be erased afterwards.
+    while (done < n) {
+      const p = stack[done++];
+      const x = p % width;
+      const y = (p - x) / width;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const q = ny * width + nx;
+          if (seen[q] || bgra[q * 4] >= INK) continue;
+          seen[q] = 1;
+          stack[n++] = q;
+        }
+      }
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    // Flat and wide is a piece of a frame: the widest letter (m) is about as wide as the text is tall.
+    if (h <= maxH && w <= maxW && !(w > textHeight && h < textHeight / 2)) continue;
+    // The shape and the soft edge around it.
+    for (let i = 0; i < n; i++) {
+      const x = stack[i] % width;
+      const y = (stack[i] - x) / width;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const q = (ny * width + nx) * 4;
+          bgra[q] = bgra[q + 1] = bgra[q + 2] = 255;
+        }
+      }
+    }
+  }
+  return bgra;
+}
+
 /** Map one OCR word box from a pass image back to source-image pixels. */
 export function mapBox(word, pass) {
   const s = pass.scale || 1;

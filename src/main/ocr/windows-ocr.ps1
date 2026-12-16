@@ -4,12 +4,17 @@
 # Output for one image: {"lines":[{"text":..,"words":[{"text":..,"x":..,"y":..,"w":..,"h":..}]}],"width":..,"height":..,"language":..}
 # For several images: {"language":..,"images":[{"lines":..,"width":..,"height":..}, ...]} in argument order.
 # Errors: {"error":"<code>","message":".."} on stdout with exit code 2 (expected failures) or 1 (unexpected).
+# Serve mode (docs/riven-watch-spec.md 2.2): windows-ocr.ps1 [-Language <tag>] -Serve loads WinRT and the engine once,
+# then reads one image path per stdin line (UTF-8) and writes one JSON line per image on stdout, in the one-image
+# shape above or {"error":"<code>","message":".."} for that image, until stdin closes (exit code 0). A failure to
+# start (no WinRT, no OCR language) is written the one-shot way and ends the helper.
 # Runs on Windows PowerShell 5.1, which can load WinRT types directly.
 
-[CmdletBinding(PositionalBinding = $false)]
+[CmdletBinding(PositionalBinding = $false, DefaultParameterSetName = 'Files')]
 param(
   [string]$Language = '',
-  [Parameter(Mandatory = $true, Position = 0, ValueFromRemainingArguments = $true)][string[]]$ImagePath
+  [Parameter(Mandatory = $true, Position = 0, ValueFromRemainingArguments = $true, ParameterSetName = 'Files')][string[]]$ImagePath,
+  [Parameter(ParameterSetName = 'Serve')][switch]$Serve
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +25,11 @@ function Write-Result($obj, [int]$code) {
   exit $code
 }
 
+# Set while serving: a failed image is reported on its own line instead of ending the helper.
+$script:ServingImage = $false
+
 function Fail([string]$code, [string]$message, [int]$exit = 2) {
+  if ($script:ServingImage) { throw ([ordered]@{ error = $code; message = $message }) }
   Write-Result ([ordered]@{ error = $code; message = $message }) $exit
 }
 
@@ -122,6 +131,29 @@ function Recognize-Image([string]$path) {
 }
 
 $language = $engine.RecognizerLanguage.LanguageTag
+
+if ($Serve) {
+  # Read the paths as UTF-8 whatever the console code page is (a temp folder can hold any user name).
+  $reader = New-Object System.IO.StreamReader ([Console]::OpenStandardInput()), (New-Object System.Text.UTF8Encoding $false)
+  while ($null -ne ($request = $reader.ReadLine())) {
+    $request = $request.Trim()
+    $script:ServingImage = $true
+    try {
+      if (-not $request) { Fail 'bad-image' 'No image was given.' }
+      $one = Recognize-Image $request
+      $out = [ordered]@{ lines = $one.lines; width = $one.width; height = $one.height; language = $language }
+    } catch {
+      $failure = $_.TargetObject
+      if ($failure -is [System.Collections.IDictionary] -and $failure.Contains('error')) { $out = $failure }
+      else { $out = [ordered]@{ error = 'ocr-failed'; message = "Windows OCR failed: $($_.Exception.Message)" } }
+    } finally {
+      $script:ServingImage = $false
+    }
+    [Console]::Out.WriteLine(($out | ConvertTo-Json -Depth 6 -Compress))
+    [Console]::Out.Flush()
+  }
+  exit 0
+}
 if ($ImagePath.Count -eq 1) {
   $one = Recognize-Image $ImagePath[0]
   Write-Result ([ordered]@{ lines = $one.lines; width = $one.width; height = $one.height; language = $language }) 0

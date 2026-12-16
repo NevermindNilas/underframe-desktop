@@ -14,10 +14,14 @@ export const DAMAGE_TYPE_BY_DT = {
   DT_MAGNETIC: 'Magnetic',
   DT_RADIATION: 'Radiation',
   DT_VIRAL: 'Viral',
+  DT_SENTIENT: 'Tau',
 };
 
 export const PHYSICAL = ['Impact', 'Puncture', 'Slash'];
 export const PRIMARY_ELEMENTS = ['Heat', 'Cold', 'Electricity', 'Toxin'];
+
+/** What each physical type becomes when a Sensate mod's Tau merges into it. */
+export const TAU_PHYSICAL = { Impact: 'Bind', Puncture: 'Marrow', Slash: 'Rend' };
 
 const COMBINATIONS = {
   'Cold+Heat': 'Blast',

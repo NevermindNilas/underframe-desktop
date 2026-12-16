@@ -1,9 +1,10 @@
 // The top bar (docs/declutter-spec.md 1): the only chrome, 48 px, the title bar and the build toolbar in one.
-// Builds, the build name (rename in place), the save state when it matters, Undo, Redo, Import, Save and More.
-// Native caption buttons are drawn by Windows (titleBarOverlay); this bar never extends under them.
+// Builds, the app tabs (Builds | Riven watch, docs/riven-watch-spec.md 1), the build name (rename in place), the save
+// state when it matters, Undo, Redo, Import, Save and More. On the Riven watch tab only the tabs and More stay.
+// Native caption buttons are drawn by the system or Electron (titleBarOverlay); this bar never extends under them.
 import { useEffect, useState } from 'react';
 import {
-  Button, Caption1, Hamburger, Input, Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Spinner,
+  Button, Caption1, Hamburger, Input, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Spinner, Tab, TabList,
   Toolbar, ToolbarButton, Tooltip, makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
 import {
@@ -12,6 +13,7 @@ import {
   SaveCopyRegular, ScanTextRegular,
 } from '@fluentui/react-icons';
 import { chooseFile, importFromClipboard, importFromGame } from '../ocr-import.js';
+import { ENGINE_NAMES, canPickEngine, ocrEngines } from '../ocr-engine.js';
 import { actions, focusLater, store } from '../controller.js';
 import { useApp, useWindowFocused } from '../hooks.js';
 import { canRedo, canUndo } from '../history.js';
@@ -58,6 +60,14 @@ const useStyles = makeStyles({
   spacer: { flexGrow: 1, alignSelf: 'stretch', minWidth: '16px' },
   toolbar: { flexShrink: 0, gap: tokens.spacingHorizontalXXS, padding: 0 },
   save: { minWidth: '72px' },
+  tabs: { flexShrink: 0 },
+  // The dot on the Riven watch tab while it watches, so it shows from the Builds tab too (not colour alone: the
+  // tab's name says "watching" to screen readers and in its tooltip).
+  live: {
+    display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', marginLeft: tokens.spacingHorizontalXS,
+    backgroundColor: tokens.colorStatusSuccessForeground1, verticalAlign: 'middle',
+    '@media (forced-colors: active)': { backgroundColor: 'Highlight', forcedColorAdjust: 'none' },
+  },
   visuallyHidden: {
     position: 'absolute', width: '1px', height: '1px', margin: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap',
   },
@@ -119,8 +129,13 @@ function NameInput({ build, disabled }) {
 }
 
 function ImportMenu({ disabled }) {
+  const engine = useApp(s => s.ui.ocrEngine);
   return (
-    <Menu positioning="below-end">
+    <Menu
+      positioning="below-end"
+      checkedValues={{ engine: engine ? [engine] : [] }}
+      onCheckedValueChange={(_e, d) => { if (d.name === 'engine') actions.setOcrEngine(d.checkedItems[0]); }}
+    >
       <MenuTrigger disableButtonEnhancement>
         <Tooltip content="Import a build from a screenshot of the arsenal" relationship="description">
           <ToolbarButton
@@ -139,13 +154,49 @@ function ImportMenu({ disabled }) {
           <MenuItem icon={<FolderOpenRegular />} secondaryContent="Ctrl+I" onClick={() => chooseFile()} data-testid="ocr-choose-file">Choose screenshot file…</MenuItem>
           <MenuItem icon={<ClipboardPasteRegular />} secondaryContent="Ctrl+V" onClick={() => importFromClipboard()}>Paste screenshot</MenuItem>
           <MenuItem icon={<DesktopRegular />} secondaryContent="Ctrl+Shift+G" onClick={() => importFromGame()}>Read from game window</MenuItem>
+          {canPickEngine() ? (
+            <>
+              <MenuDivider />
+              <MenuGroup>
+                <MenuGroupHeader>Read text with</MenuGroupHeader>
+                {ocrEngines().map(e => (
+                  <MenuItemRadio key={e} name="engine" value={e} data-testid={`ocr-engine-${e}`}>{ENGINE_NAMES[e]}</MenuItemRadio>
+                ))}
+              </MenuGroup>
+            </>
+          ) : null}
         </MenuList>
       </MenuPopover>
     </Menu>
   );
 }
 
-function MoreMenu({ disabled, build, saving }) {
+/** The two top-level tabs. Ctrl+Tab switches between them (shortcuts.js). */
+function AppTabs({ tab }) {
+  const styles = useStyles();
+  const watching = useApp(s => s.rivenWatch.on);
+  return (
+    <TabList
+      className={mergeClasses(styles.tabs, 'uf-no-drag')}
+      size="small"
+      selectedValue={tab}
+      onTabSelect={(_e, d) => actions.setAppTab(d.value)}
+      aria-label="App"
+    >
+      <Tab className="uf-no-drag" value="builds" id="app-tab-builds" aria-controls="app-panel-builds" data-testid="app-tab-builds" data-focus-id="app-tab-builds">
+        Builds
+      </Tab>
+      <Tooltip content={watching ? 'Riven watch is watching Warframe' : 'Grade and price riven rolls while you cycle'} relationship="description">
+        <Tab className="uf-no-drag" value="riven-watch" id="app-tab-riven-watch" aria-controls="app-panel-riven-watch" data-testid="app-tab-riven-watch" data-focus-id="app-tab-riven-watch">
+          Riven watch
+          {watching ? <><span className={styles.live} aria-hidden="true" data-testid="riven-watch-live" /><span className={styles.visuallyHidden}>, watching</span></> : null}
+        </Tab>
+      </Tooltip>
+    </TabList>
+  );
+}
+
+function MoreMenu({ disabled, build, saving, buildsTab = true }) {
   return (
     <Menu positioning="below-end">
       <MenuTrigger disableButtonEnhancement>
@@ -155,12 +206,16 @@ function MoreMenu({ disabled, build, saving }) {
       </MenuTrigger>
       <MenuPopover>
         <MenuList>
-          <MenuItem icon={<AddRegular />} secondaryContent="Ctrl+N" onClick={() => actions.newBuild()}>New build</MenuItem>
-          <MenuItem icon={<SaveCopyRegular />} secondaryContent="Ctrl+Shift+S" onClick={() => actions.saveAsCopy()}>Save a copy</MenuItem>
-          <MenuItem icon={<CopyRegular />} onClick={() => actions.duplicateCurrent()}>Duplicate</MenuItem>
-          <MenuItem icon={<EditRegular />} secondaryContent="F2" onClick={() => focusLater('build-name')}>Rename</MenuItem>
-          <MenuItem icon={<DeleteRegular />} disabled={!build?.id || saving} onClick={() => actions.deleteCurrent()}>Delete build</MenuItem>
-          <MenuDivider />
+          {buildsTab ? (
+            <>
+              <MenuItem icon={<AddRegular />} secondaryContent="Ctrl+N" onClick={() => actions.newBuild()}>New build</MenuItem>
+              <MenuItem icon={<SaveCopyRegular />} secondaryContent="Ctrl+Shift+S" onClick={() => actions.saveAsCopy()}>Save a copy</MenuItem>
+              <MenuItem icon={<CopyRegular />} onClick={() => actions.duplicateCurrent()}>Duplicate</MenuItem>
+              <MenuItem icon={<EditRegular />} secondaryContent="F2" onClick={() => focusLater('build-name')}>Rename</MenuItem>
+              <MenuItem icon={<DeleteRegular />} disabled={!build?.id || saving} onClick={() => actions.deleteCurrent()}>Delete build</MenuItem>
+              <MenuDivider />
+            </>
+          ) : null}
           <MenuItem icon={<KeyboardRegular />} secondaryContent="Ctrl+/" onClick={() => actions.openDialog('shortcuts')}>Keyboard shortcuts</MenuItem>
           <MenuItem icon={<InfoRegular />} onClick={() => actions.openDialog('about')}>About and credits</MenuItem>
           <MenuItem icon={<ChatRegular />} onClick={() => actions.openExternal(DISCORD_URL)}>Discord</MenuItem>
@@ -177,15 +232,31 @@ export function TopBar({ libraryOpen }) {
   const snapshot = useApp(s => s.snapshot);
   const saving = useApp(s => s.saving);
   const history = useApp(s => s.history);
+  const tab = useApp(s => s.ui.appTab);
+  const buildsTab = tab !== 'riven-watch';
   const clean = Boolean(build?.id) && build && snapshotOf(build) === snapshot;
   const state = saveStateText({ build, snapshot, saving });
   const label = libraryOpen ? 'Hide builds (Ctrl+B)' : 'Show builds (Ctrl+B)';
   return (
-    <header className={mergeClasses(styles.bar, 'uf-drag')} data-pane="topbar" aria-label="Build">
-      <Tooltip content={label} relationship="label">
-        <Hamburger className="uf-no-drag" onClick={() => actions.toggleLibrary()} aria-expanded={libraryOpen} data-focus-id="library-toggle" />
-      </Tooltip>
+    <header className={mergeClasses(styles.bar, 'uf-drag')} data-pane="topbar" aria-label={buildsTab ? 'Build' : 'Riven watch'}>
+      {buildsTab ? (
+        <Tooltip content={label} relationship="label">
+          <Hamburger className="uf-no-drag" onClick={() => actions.toggleLibrary()} aria-expanded={libraryOpen} data-focus-id="library-toggle" />
+        </Tooltip>
+      ) : null}
       <span className={styles.icon}><AppIcon /></span>
+      <AppTabs tab={buildsTab ? 'builds' : 'riven-watch'} />
+      {buildsTab ? <BuildControls build={build} ready={ready} saving={saving} state={state} history={history} clean={clean} /> : <span className={styles.spacer} />}
+      <MoreMenu disabled={!ready} build={build} saving={saving} buildsTab={buildsTab} />
+    </header>
+  );
+}
+
+/** The build-only part of the bar: the name, the save state, Undo, Redo, Import and Save (hidden on Riven watch). */
+function BuildControls({ build, ready, saving, state, history, clean }) {
+  const styles = useStyles();
+  return (
+    <>
       <NameInput build={build} disabled={!ready} />
       <Caption1 className={styles.state} role="status" data-testid="save-state">
         {saving ? <Spinner size="extra-tiny" aria-hidden="true" /> : null}
@@ -212,7 +283,6 @@ export function TopBar({ libraryOpen }) {
           Save
         </Button>
       </Tooltip>
-      <MoreMenu disabled={!ready} build={build} saving={saving} />
-    </header>
+    </>
   );
 }

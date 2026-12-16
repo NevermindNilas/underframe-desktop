@@ -1,6 +1,6 @@
 // Screenshot import (docs/arsenal-spec.md 7): the entry points (file, paste, drop, game window), the progress
-// steps, recognition through the main process (Windows OCR), the review state and applying it as a new build or
-// into the current one. The image stays in memory and is dropped when the dialog closes; nothing is uploaded.
+// steps, recognition through the main process (Windows OCR or Tesseract, ocr-engine.js), the review state and
+// applying it as a new build or into the current one. The image stays in memory and is dropped when the dialog closes; nothing is uploaded.
 import { recognizeBuild } from '../shared/build-recognition.js';
 import { createBuild, newArcane, setArcane, snapshotOf, changeWeapon } from './model.js';
 import {
@@ -24,7 +24,8 @@ export const ERRORS = {
   'too-large': { title: 'This image is too large.', body: 'Use a screenshot of 25 MB or less.', actions: ['choose-file'] },
   'ocr-unavailable': { title: "Windows text recognition isn't available.", body: 'Add the English (United States) language in Settings > Time & language, then try again.', actions: ['settings', 'retry'] },
   'no-ocr-language': { title: "English text recognition isn't installed.", body: 'Mod names are read in English. Add English (United States) with its optical character recognition feature in Settings > Time & language > Language & region, then try again.', actions: ['settings', 'retry'] },
-  'unsupported-platform': { title: "Windows text recognition isn't available.", body: 'Screenshot import needs Windows 10 or 11.', actions: [] },
+  'ocr-start-failed': { title: "Text recognition couldn't start.", body: 'Try again. If it keeps failing, restart the app.', actions: ['retry'] },
+  'unsupported-platform': { title: "Text recognition isn't available.", body: 'Screenshot import needs the desktop app on Windows or Linux.', actions: [] },
   'no-text': { title: 'No text was found in this image.', body: "Use a full-size screenshot of the arsenal's Mods screen.", actions: ['choose-file'] },
   'no-mods': { title: 'We found text but no mod names.', body: 'Make sure the game is in English and the screenshot shows the Mods screen.', actions: ['show-text', 'choose-file'] },
   'game-not-found': { title: "Warframe isn't running, or its window is minimised.", body: "Open the arsenal's Mods screen and try again.", actions: ['retry'] },
@@ -32,11 +33,13 @@ export const ERRORS = {
   blank: { title: 'The capture came back blank.', body: 'Switch Warframe to Borderless fullscreen in Display settings and try again.', actions: ['retry'] },
   timeout: { title: 'Recognition took too long and was stopped.', body: 'Try again, or use a smaller screenshot.', actions: ['retry'] },
   'image-too-large': { title: 'This image is too large to recognise.', body: 'Use a screenshot of 4K or smaller.', actions: ['choose-file'] },
-  'ocr-failed': { title: "Couldn't read this screenshot.", body: 'Windows text recognition failed. Try again.', actions: ['retry', 'choose-file'] },
+  'ocr-failed': { title: "Couldn't read this screenshot.", body: 'Text recognition failed. Try again.', actions: ['retry', 'choose-file'] },
 };
 
 let runId = 0;
 let lastInput = null;
+/** The image being imported, to read it again with the other text recognition. */
+let lastImage = null;
 let slowTimer = null;
 
 const isPngOrJpeg = b => (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) || (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff);
@@ -103,7 +106,7 @@ function begin(source) {
   const prior = store.get().ocr;
   store.set({
     ocr: {
-      id, phase: 'progress', source, step: 0, slow: false, image: null, error: null, review: null, lines: [],
+      id, phase: 'progress', source, engine: store.get().ui.ocrEngine, canReread: false, step: 0, slow: false, image: null, error: null, review: null, lines: [],
       returnFocus: prior?.returnFocus ?? document.activeElement, showUnmatched: false,
     },
   });
@@ -128,15 +131,16 @@ function step(id, n) {
 }
 
 /** Recognise prepared bytes (or an injected OCR result) and move to the review. */
-async function recognise(id, image, { ocr = null } = {}) {
+async function recognise(id, image, { ocr = null, engine = store.get().ui.ocrEngine } = {}) {
   const { ctx } = store.get();
-  setOcr({ image: { url: image.url, width: image.width, height: image.height } });
+  lastImage = ocr ? null : image;
+  setOcr({ image: { url: image.url, width: image.width, height: image.height }, engine, canReread: !ocr });
   step(id, 1);
   let result = ocr;
   if (!result) {
     if (!uf.ocr?.recognize) return fail(id, 'unsupported-platform');
     try {
-      result = await uf.ocr.recognize(image.bytes);
+      result = await uf.ocr.recognize(image.bytes, engine);
     } catch (e) {
       return fail(id, 'ocr-failed', e?.message ?? String(e));
     }
@@ -268,6 +272,14 @@ export function showError(code) {
   fail(id, code);
 }
 
+/** Read the same image again with the other text recognition (this once; the picked one stays). */
+export async function readWith(engine) {
+  const image = lastImage;
+  const o = store.get().ocr;
+  if (!image || !o) return;
+  await recognise(begin(o.source), image, { engine });
+}
+
 export function retry() {
   const input = lastInput;
   if (!input) return chooseFile();
@@ -302,6 +314,7 @@ export function close({ restoreFocus = true } = {}) {
   runId++;
   clearSlow();
   lastInput = null;
+  lastImage = null;
   store.set({ ocr: null });
   if (restoreFocus) focusAfterDialog(o?.returnFocus, 'ocr-button');
 }

@@ -903,14 +903,23 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
     onFocus: () => { setFocusWithin(true); if (store.get().pickup) actions.movePickup(slotId); },
     onBlur: e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocusWithin(false); },
   };
+  const filled = any && value;
+  const max = filled ? arcaneMaxRank(value.name, ctx.data) : 0;
+  const controls = filled ? arcaneControls(value.name, ctx.data) : null;
+  const support = filled ? arcaneSupport(value.name, ctx.data) : null;
+  // Text under the dome at rest: the rank below max, the stacks, or how much is simulated.
+  const textUnder = filled && !picking && (value.rank < max || Boolean(controls.stacks) || support.level !== 'full');
   const domeH = Math.max(24, height - PILL_ROOM);
   const domeW = Math.min(width, Math.round(domeH * ARCANE_ASPECT));
+  // With nothing under it, the dome is centred in the cell so it lines up with the mods beside it.
+  const domeTop = textUnder ? 0 : Math.round((height - domeH) / 2);
   const domeSize = { width: domeW, height: domeH };
+  const domeBox = { ...domeSize, top: domeTop };
   // Selection and drag feedback ring the dome, not the cell.
   const ring = mergeClasses(styles.dome, selected && styles.selected, dragClass(styles, info, over));
   const dropHint = info && (over || !info.accept) && (info.label || info.reason) ? (
     <>
-      {info.accept ? null : <span className={mergeClasses(styles.dome, styles.domeScrim)} style={domeSize} aria-hidden="true" />}
+      {info.accept ? null : <span className={mergeClasses(styles.dome, styles.domeScrim)} style={domeBox} aria-hidden="true" />}
       <span className={styles.dropHint}>
         {info.accept ? null : <ProhibitedRegular aria-hidden="true" />}
         <Caption1>{info.accept ? info.label : info.reason}</Caption1>
@@ -918,13 +927,13 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
     </>
   ) : null;
 
-  if (!any || !value) {
+  if (!filled) {
     const unavailable = !any;
     const button = (
       <button
         type="button"
         className={mergeClasses(styles.dome, styles.domeButton, styles.domeEmpty)}
-        style={domeSize}
+        style={domeBox}
         data-focus-id={focusId}
         data-testid={unavailable ? undefined : `slot-${slotKey}-select`}
         data-slot-button="" tabIndex={tabbable ? 0 : -1}
@@ -941,7 +950,7 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
     );
     return (
       <div className={styles.root} style={{ width, height }} data-testid={`slot-${slotKey}`} data-slot={slotKey} {...(unavailable ? {} : rootHandlers)}>
-        <span className={ring} style={domeSize} aria-hidden="true" />
+        <span className={ring} style={domeBox} aria-hidden="true" />
         {unavailable ? (
           <Tooltip content={`No arcanes for ${weapon?.subtype ?? 'this weapon'}s in the data`} relationship="description">{button}</Tooltip>
         ) : button}
@@ -950,9 +959,6 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
     );
   }
 
-  const max = arcaneMaxRank(value.name, ctx.data);
-  const controls = arcaneControls(value.name, ctx.data);
-  const support = arcaneSupport(value.name, ctx.data);
   const summary = arcaneSummary(value.name, ctx.data, value.rank);
   const imageUrl = !textCards ? cards?.arcaneUrl(value.name) : null;
   const showActions = (hover || focusWithin) && !(picking && selected) && !active;
@@ -973,7 +979,7 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
       onDragEnd={() => actions.setDrag(null)}
       {...rootHandlers}
     >
-      <span className={ring} style={domeSize} aria-hidden="true">
+      <span className={ring} style={domeBox} aria-hidden="true">
         {imageUrl ? (
           <ArtImage src={imageUrl} fit="contain" />
         ) : (
@@ -986,7 +992,7 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
         <button
           type="button"
           className={mergeClasses(styles.dome, styles.domeButton)}
-          style={domeSize}
+          style={domeBox}
           data-focus-id={focusId}
           data-testid={`slot-${slotKey}-select`}
           data-slot-button="" tabIndex={tabbable ? 0 : -1}
@@ -1000,7 +1006,7 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
       <span id={descId} hidden>{`${summary}${selected ? '. Selected' : ''}`}</span>
       {showActions ? (
         // On the art's flat base, so the text under the dome (and its stacks button) stays reachable on hover.
-        <div className={mergeClasses(styles.pill, styles.pillActive)} style={{ bottom: PILL_ROOM }}>
+        <div className={mergeClasses(styles.pill, styles.pillActive)} style={{ bottom: height - domeTop - domeH }}>
           <Tooltip content="Lower rank (−)" relationship="label">
             <Button appearance="transparent" className={styles.action} icon={<SubtractRegular />} tabIndex={-1} data-testid={`slot-rank-dec-${slotKey}`} disabled={value.rank <= 0} onClick={() => actions.setArcaneRank(index, value.rank - 1)} />
           </Tooltip>
@@ -1013,7 +1019,7 @@ export function ArcaneSlot({ width, height, tabbable = true, index = 0 }) {
           </Tooltip>
         </div>
       ) : null}
-      {picking ? null : (
+      {!textUnder ? null : (
         // Plain text under the dome: the rank only below max, then the stacks (they open their popover).
         <span className={styles.under}>
           {value.rank < max ? <Caption1 className={styles.stacksText} aria-hidden="true">{value.rank}/{max}</Caption1> : null}

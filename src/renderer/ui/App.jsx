@@ -1,4 +1,5 @@
-// Root: Fluent theme, the window shell (top bar, builds pane, workspace), dialogs and global shortcuts.
+// Root: Fluent theme, the window shell (top bar, then the Builds tab's builds pane and workspace or the Riven watch
+// tab, docs/riven-watch-spec.md 1), dialogs and global shortcuts.
 import { useEffect, useMemo } from 'react';
 import { AriaLiveAnnouncer, FluentProvider, makeStyles } from '@fluentui/react-components';
 import { makeTheme, layerVariables, shellBackground } from '../theme.js';
@@ -19,6 +20,7 @@ import { AutoBuildDialog } from './AutoBuildDialog.jsx';
 import { AutoFormaDialog } from './AutoFormaDialog.jsx';
 import { RivenDialog } from './RivenDialog.jsx';
 import { RivenToolsDialog } from './RivenToolsDialog.jsx';
+import { RivenWatch } from './RivenWatch.jsx';
 import { Announcer } from './Announcer.jsx';
 import { ErrorBoundary } from './ErrorBoundary.jsx';
 import { useShortcuts } from './shortcuts.js';
@@ -74,14 +76,19 @@ export function App() {
 function useDocumentTitle() {
   const build = useApp(s => s.build);
   const snapshot = useApp(s => s.snapshot);
+  const tab = useApp(s => s.ui.appTab);
   useEffect(() => {
+    if (tab === 'riven-watch') {
+      document.title = 'Riven watch - Underframe Desktop';
+      return;
+    }
     if (!build) {
       document.title = 'Underframe Desktop';
       return;
     }
     const dirty = isDirty(store.get());
     document.title = `${dirty ? '• ' : ''}${buildToSave(build).name} - Underframe Desktop`;
-  }, [build, snapshot]);
+  }, [build, snapshot, tab]);
 }
 
 function Shell() {
@@ -90,8 +97,9 @@ function Shell() {
   const layout = layoutFor(width, height);
   const libraryOpenPref = useApp(s => s.ui.libraryOpen);
   const overlayOpen = useApp(s => s.overlayLibraryOpen ?? false);
+  const rivenTab = useApp(s => s.ui.appTab === 'riven-watch');
   // The inline pane starts closed: the screen opens on the build, not on a list (docs/declutter-spec.md 5).
-  const libraryOpen = layout.library === 'inline' ? libraryOpenPref ?? false : overlayOpen;
+  const libraryOpen = !rivenTab && (layout.library === 'inline' ? libraryOpenPref ?? false : overlayOpen);
 
   useEffect(() => {
     store.set({ libraryMode: layout.library });
@@ -103,10 +111,17 @@ function Shell() {
   return (
     <div className={styles.shell}>
       <TopBar libraryOpen={libraryOpen} />
-      <div className={styles.main}>
-        <LibraryPane layout={layout} open={libraryOpen} />
-        <Workspace layout={layout} />
-      </div>
+      {/* The tab panels: the Builds tab is the builds pane and the workspace; Riven watch replaces both. */}
+      {rivenTab ? (
+        <div className={styles.main}>
+          <RivenWatch layout={layout} />
+        </div>
+      ) : (
+        <div className={styles.main} role="tabpanel" id="app-panel-builds" aria-labelledby="app-tab-builds">
+          <LibraryPane layout={layout} open={libraryOpen} />
+          <Workspace layout={layout} />
+        </div>
+      )}
       <Toasts left={libraryOpen ? layout.libraryWidth + 16 : 16} />
       <OcrDialog />
       <DropOverlay />

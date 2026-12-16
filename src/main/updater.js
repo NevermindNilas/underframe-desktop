@@ -15,9 +15,12 @@ const IDLE_TEXT = 'Not checked yet.';
 const CHECKING_TEXT = 'Checking for updates…';
 const UP_TO_DATE_TEXT = 'Underframe Desktop is up to date.';
 
-/** 'install' (the installed app), 'notify' (the portable exe) or 'off' (development, automated runs, other systems). */
+/** 'install' (the installed app, the AppImage), 'notify' (the portable exe) or 'off' (development, automated runs, anything else). */
 export function updateMode({ packaged, automated, platform = process.platform, env = process.env }) {
-  if (!packaged || automated || env.UF_SMOKE === '1' || env.UF_SCENES || platform !== 'win32') return 'off';
+  if (!packaged || automated || env.UF_SMOKE === '1' || env.UF_SCENES) return 'off';
+  // The AppImage runtime sets APPIMAGE to the file it runs from; an update replaces that file.
+  if (platform === 'linux') return env.APPIMAGE ? 'install' : 'off';
+  if (platform !== 'win32') return 'off';
   // electron-builder's portable launcher sets PORTABLE_EXECUTABLE_DIR.
   return env.PORTABLE_EXECUTABLE_DIR ? 'notify' : 'install';
 }

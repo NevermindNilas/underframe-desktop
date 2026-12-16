@@ -54,17 +54,48 @@ contextBridge.exposeInMainWorld('uf', {
     },
   },
   /**
-   * Screenshot recognition. recognize(bytes): PNG/JPEG bytes (Uint8Array or ArrayBuffer, at most 25 MB) to the
-   * OCR result { width, height, language, lines, cards, passes, ms }; captureGame(): the Warframe window as
+   * Screenshot recognition. `engines`: the text recognition this system has, the default first ('windows', 'tesseract';
+   * src/main/ocr/engine.js). setEngine(engine) picks the one to read with, Riven watch included. recognize(bytes, engine):
+   * PNG/JPEG bytes (Uint8Array or ArrayBuffer, at most 25 MB), read with the picked engine or the one given, to the
+   * OCR result { width, height, engine, language, lines, cards, passes, ms }; captureGame(): the Warframe window as
    * { png: Uint8Array, width, height, title }. Both resolve to { error: { code, message } } on failure.
    */
   ocr: {
-    recognize: bytes => call('uf:ocr:recognize', bytes),
+    engines: process.platform === 'win32' ? ['windows', 'tesseract'] : ['tesseract'],
+    setEngine: engine => call('uf:ocr:setEngine', String(engine)),
+    recognize: (bytes, engine = null) => call('uf:ocr:recognize', bytes, engine),
     captureGame: () => call('uf:ocr:captureGame'),
     // The clipboard image as { png, width, height, hasText }, or { error: { code: 'no-image' } }.
     clipboardImage: () => call('uf:ocr:clipboardImage'),
     // Opens Settings > Time & language > Language (to add the English OCR language).
     openLanguageSettings: () => call('uf:ocr:openLanguageSettings'),
+  },
+  /**
+   * Riven watch (docs/riven-watch-spec.md 2.2). start(), stop() and state() resolve to { on, status, error,
+   * lastReadAt }; readNow() to { frame } or { error }; onEvent(fn) follows { type: 'state', state } and
+   * { type: 'frame', frame: { seq, at, width, height, region, lines, ms } }.
+   */
+  rivenWatch: {
+    start: () => call('uf:rivenWatch:start'),
+    stop: () => call('uf:rivenWatch:stop'),
+    readNow: () => call('uf:rivenWatch:readNow'),
+    state: () => call('uf:rivenWatch:state'),
+    onEvent: fn => {
+      ipcRenderer.removeAllListeners('uf:rivenWatch:event');
+      ipcRenderer.on('uf:rivenWatch:event', (_e, event) => fn(event));
+    },
+  },
+  /**
+   * warframe.market through main: catalog() -> { weapons, attributes, fetchedAt }; rivenAuctions({ weapon,
+   * positives, negative, refresh }) -> { auctions, fetchedAt, cached }; cancel({ keep: [queryKey] }) -> { cancelled }
+   * drops the queued searches for other stat sets; status() -> { backoffUntil, unavailable }. Failures resolve to
+   * { error: { code, message } } (codes: rate-limited, unavailable, offline, bad-request, cancelled, failed).
+   */
+  market: {
+    catalog: () => call('uf:market:catalog'),
+    rivenAuctions: query => call('uf:market:rivenAuctions', query),
+    cancel: options => call('uf:market:cancel', options),
+    status: () => call('uf:market:status'),
   },
   /** Testing (UF_NO_CARD_IMAGES=1): every card uses the text card. */
   noCardImages: process.argv.includes('--uf-no-card-images'),

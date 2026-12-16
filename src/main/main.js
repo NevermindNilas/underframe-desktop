@@ -1,8 +1,9 @@
 // Electron main process: app:// protocol, the window (Mica, custom title bar), and the IPC surface behind window.uf.
 
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session, shell, systemPreferences } from 'electron';
-import { mkdtempSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, systemPreferences } from 'electron';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,12 @@ import { SMOKE_ARG, attachSmoke, isSmoke } from './smoke.js';
 import { SCENES_ARG, attachScenes, scenesDir } from './scenes.js';
 import { AUTOMATION_SWITCHES, captureVia } from './capture.js';
 import { registerOcrIpc } from './ocr/ipc.js';
+import { OCR_LANGUAGE, helperScriptPath, powershellPath, tesseractOcr } from './ocr/index.js';
+import { TESSERACT, WINDOWS, createEngines } from './ocr/engine.js';
+import { createOcrServer } from './ocr/ocr-server.js';
+import { captureGameImage, closeGameCapture } from './ocr/capture-game.js';
+import { createRivenWatch, createTempImages } from './riven-watch.js';
+import { createMarket, fixtureFetch, marketUserAgent, offlineMarket } from './market.js';
 import { MIN_SIZE, initialSize, themeSourceFrom, titleBarOverlay, wantsMica, windowBackground, zoomFor } from './window-chrome.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,6 +56,10 @@ let autoBuild = null;
 let rivens = null;
 let files = null;
 let updates = null;
+let ocrEngines = null;
+let watchImages = null;
+let rivenWatch = null;
+let market = null;
 let backdrop = 'solid';
 
 const appRoot = () => app.getAppPath();
@@ -205,6 +216,66 @@ function buildMenu() {
   ]);
 }
 
+/**
+ * Riven watch's game capture (docs/riven-watch-spec.md 2.2). Automated runs never look at a real game window:
+ * UF_WATCH_IMAGE=<png> stands in for it (scaled down for the thumbnails), else no game is found.
+ */
+function watchCapture() {
+  if (!automated) return captureGameImage;
+  const file = process.env.UF_WATCH_IMAGE;
+  if (!file) return async () => ({ status: 'no-game' });
+  return async width => {
+    const image = nativeImage.createFromPath(path.resolve(file));
+    if (image.isEmpty()) return { status: 'no-game' };
+    return { status: 'ok', image: width && image.getSize().width > width ? image.resize({ width, quality: 'good' }) : image };
+  };
+}
+
+/**
+ * Riven watch diagnostics: with UF_WATCH_RECORD=<folder>, each read's image and its OCR are saved there as
+ * <seq>.png and <seq>.json, to tune the reading on real game screens. Off by default; never in automated runs.
+ */
+function watchRecorder() {
+  const dir = automated ? '' : process.env.UF_WATCH_RECORD;
+  if (!dir) return null;
+  return async ({ png, result, frame }) => {
+    await mkdir(dir, { recursive: true });
+    const name = path.join(path.resolve(dir), `${Date.now()}-${frame.seq}`);
+    await writeFile(`${name}.png`, png);
+    await writeFile(`${name}.json`, JSON.stringify({ ...result, frame: { ...frame, lines: undefined } }, null, 1));
+  };
+}
+
+/**
+ * warframe.market (market.js). Automated runs never call it: every lookup is 'offline', unless
+ * UF_MARKET_FIXTURE=<json> gives canned answers (see fixtureFetch), served without spacing or a cache file.
+ */
+function createAppMarket() {
+  const userAgent = marketUserAgent(app.getVersion());
+  const log = line => console.warn(line);
+  if (automated) {
+    const fixture = process.env.UF_MARKET_FIXTURE;
+    if (!fixture) return offlineMarket();
+    try {
+      const table = JSON.parse(readFileSync(path.resolve(fixture), 'utf8'));
+      return createMarket({ fetch: fixtureFetch(table), userAgent, dir: null, minGapMs: 0, auctionGapMs: 0, sleep: async () => {}, log });
+    } catch (e) {
+      log(`UF_MARKET_FIXTURE could not be read: ${e?.message ?? e}`);
+      return offlineMarket('UF_MARKET_FIXTURE could not be read.');
+    }
+  }
+  return createMarket({ fetch: (url, opts) => net.fetch(url, opts), userAgent, dir: app.getPath('userData'), log });
+}
+
+/** An IPC result that never rejects: failures resolve to { error: { code, message } }. */
+const settled = (fn, code) => async (...args) => {
+  try {
+    return await fn(...args);
+  } catch (e) {
+    return { error: { code, message: String(e?.message ?? e) } };
+  }
+};
+
 /** Every IPC call must come from our own page. */
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
@@ -253,7 +324,19 @@ function registerIpc() {
   handle('uf:updates:restart', () => updates.restart());
   handle('uf:updates:setAuto', on => updates.setAuto(on === true));
   // Screenshot recognition: 'uf:ocr:recognize' and 'uf:ocr:captureGame'.
-  registerOcrIpc(handle);
+  registerOcrIpc(handle, ocrEngines);
+  // Riven watch (docs/riven-watch-spec.md 2.2): start, stop and state resolve to { on, status, error, lastReadAt },
+  // readNow to { frame } or { error }; events arrive on 'uf:rivenWatch:event'.
+  handle('uf:rivenWatch:start', settled(() => rivenWatch.start(), 'watch-failed'));
+  handle('uf:rivenWatch:stop', settled(() => rivenWatch.stop(), 'watch-failed'));
+  handle('uf:rivenWatch:readNow', settled(() => rivenWatch.readNow(), 'ocr-failed'));
+  handle('uf:rivenWatch:state', settled(() => rivenWatch.state(), 'watch-failed'));
+  // warframe.market: the riven catalogue, asking prices for one stat set, dropping queued searches no longer wanted,
+  // and the back-off state.
+  handle('uf:market:catalog', settled(() => market.catalog(), 'failed'));
+  handle('uf:market:rivenAuctions', settled(query => market.rivenAuctions(query), 'failed'));
+  handle('uf:market:cancel', settled(options => market.cancel(options ?? {}), 'failed'));
+  handle('uf:market:status', settled(() => market.status(), 'failed'));
   handle('uf:closeAnswer', kind => {
     mainWindow?.closeGuard?.answer(kind === 'close' ? 'close' : 'wait');
   });
@@ -305,6 +388,14 @@ app.on('second-instance', () => {
 
 app.on('window-all-closed', () => app.quit());
 
+// Riven watch's OCR helper and temp folder go with the app (the folder synchronously, after the helper is closed).
+app.on('will-quit', () => {
+  rivenWatch?.stop();
+  ocrEngines?.close();
+  closeGameCapture();
+  watchImages?.close();
+});
+
 if (primary) {
   hardenContents();
   app.whenReady().then(start);
@@ -346,6 +437,24 @@ function start() {
   rivens = createRivensStore(app.getPath('userData'));
   files = createFiles({ window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), automated });
   updates = createAppUpdater();
+  ocrEngines = createEngines({
+    create: {
+      [WINDOWS]: () => createOcrServer({ spawn, scriptPath: helperScriptPath(), powershell: powershellPath(), language: OCR_LANGUAGE, log: line => console.warn(line) }),
+      [TESSERACT]: tesseractOcr,
+    },
+  });
+  watchImages = createTempImages(app.getPath('temp'));
+  rivenWatch = createRivenWatch({
+    capture: watchCapture(),
+    ocr: ocrEngines,
+    images: watchImages,
+    record: watchRecorder(),
+    send: (channel, event) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, event);
+    },
+    log: line => console.warn(line),
+  });
+  market = createAppMarket();
   registerIpc();
   Menu.setApplicationMenu(buildMenu());
   mainWindow = createWindow();

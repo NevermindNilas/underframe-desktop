@@ -434,7 +434,6 @@ function ResultView() {
   const forma = formaPlanText(r.formaPlan);
   const partial = r.mods.filter(Boolean).map(m => ({ name: m.name, stats: unmodeledStats(ctx, m.name) })).filter(x => x.stats.length);
   const arcaneNote = b0 && arcaneSupport(b0.name, ctx.data).level !== 'full' ? b0.name : null;
-  const conditional = r.conditionalMods ?? [];
   // Incarnon perks it picked for evolutions that had none (the kept ones are left out).
   const weapon = ctx.weaponByName.get(build.weaponName);
   const keptPerks = new Set(incarnonSummary(ctx.data, weapon, build.incarnon));
@@ -506,11 +505,6 @@ function ResultView() {
       {r.changed && perks.length ? (
         <Caption1 as="p" className={styles.line} data-testid="auto-build-perks">
           <InfoRegular aria-hidden="true" /> Incarnon perks: {perks.join(', ')}. Apply sets them with their conditional parts on, as underframe.site does; change them in Options.
-        </Caption1>
-      ) : null}
-      {conditional.length ? (
-        <Caption1 as="p" className={styles.line} data-testid="auto-build-conditional">
-          <InfoRegular aria-hidden="true" /> Scored with {conditional.join(', ')}, as underframe.site does. After applying, change the stacks from the slot.
         </Caption1>
       ) : null}
       {partial.length || arcaneNote ? (

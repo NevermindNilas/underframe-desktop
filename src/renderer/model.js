@@ -745,6 +745,8 @@ export function simErrorText(message) {
   if (/^Unknown weapon/i.test(m)) return `${m}.`;
   // The engine cannot attribute ticks of damaging external statuses (Slash, Toxin, Heat, ...) on some targets.
   if (/damaging external statuses/i.test(m)) return "This target can't take damaging external statuses (Slash, Toxin, Heat, Electricity, Gas) yet. Remove them under Buffs, or pick another target.";
+  // It works Toxic Lash and Xata's Whisper out from the weapon's raw damage, which a few weapons and mods don't give it.
+  if (/Shared callbacks require|raw event amount components|on-hit operand|raw original amount/i.test(m)) return "The engine can't simulate Lash or Xata's Whisper with this weapon and these mods yet. Remove them under Buffs.";
   return m ? `The engine reported: ${m}` : 'The engine gave no reason.';
 }
 

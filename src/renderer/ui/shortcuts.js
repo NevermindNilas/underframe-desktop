@@ -1,11 +1,12 @@
 // Global keyboard shortcuts (UX spec 5.5, docs/declutter-spec.md 5) and F6 pane cycling. Inactive while a dialog is open.
+// On the Riven watch tab (docs/riven-watch-spec.md 1) the build shortcuts do nothing; Ctrl+Tab switches tabs.
 import { useEffect } from 'react';
 import { actions, focusLater, store } from '../controller.js';
 import { ARCANE_SLOT, EXILUS_SLOT } from '../model.js';
 import { chooseFile, importFromClipboard, importFromGame } from '../ocr-import.js';
 
-/** Panes in F6 order (docs/declutter-spec.md 6). Each region carries data-pane="<name>". */
-export const PANES = ['builds', 'topbar', 'loadout', 'picker', 'readout'];
+/** Panes in F6 order (docs/declutter-spec.md 6). Each region carries data-pane="<name>"; hidden ones are skipped. */
+export const PANES = ['builds', 'topbar', 'riven-watch', 'loadout', 'picker', 'readout'];
 
 const TABBABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -61,6 +62,29 @@ export function useShortcuts() {
         if (dialogOpen()) return;
         e.preventDefault();
         actions.openDialog('shortcuts');
+        return;
+      }
+      // Ctrl+Tab / Ctrl+Shift+Tab (and Ctrl+PageDown / Ctrl+PageUp): the other top-level tab. Ctrl+1 and Ctrl+2 stay
+      // the slot shortcuts on the Builds tab; on Riven watch, Ctrl+1 goes back to Builds.
+      if (ctrl && !e.altKey && (key === 'Tab' || key === 'PageDown' || key === 'PageUp')) {
+        if (dialogOpen()) return;
+        e.preventDefault();
+        actions.setAppTab(s.ui.appTab === 'riven-watch' ? 'builds' : 'riven-watch', { focus: true });
+        return;
+      }
+      if (s.ui.appTab === 'riven-watch') {
+        if (!ctrl || e.altKey || dialogOpen()) return;
+        const k = key.toLowerCase();
+        if (e.code === 'Digit1' || key === '1') {
+          e.preventDefault();
+          actions.setAppTab('builds', { focus: true });
+        } else if (e.code === 'Digit2' || key === '2') {
+          e.preventDefault();
+        } else if (k === 'v' && !e.shiftKey && !isTextField(document.activeElement)) {
+          // Ctrl+V reads a riven from the screenshot on the clipboard.
+          e.preventDefault();
+          if (ready) actions.readRivenWatchImage({ source: 'clipboard' });
+        }
         return;
       }
       if (ctrl && !e.altKey && key.toLowerCase() === 'b') {

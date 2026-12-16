@@ -1,6 +1,7 @@
 // Outbound policy: which links may open in the system browser, and the upstream data-version check.
 
-export const EXTERNAL_HOSTS = new Set(['www.underframe.site', 'underframe.site', 'discord.gg', 'github.com']);
+// warframe.market: Riven watch's "open the same search" link (docs/riven-watch-spec.md 2.2).
+export const EXTERNAL_HOSTS = new Set(['www.underframe.site', 'underframe.site', 'discord.gg', 'github.com', 'warframe.market']);
 export const UPSTREAM_VERSION_URL = 'https://www.underframe.site/api/version';
 
 /** Only plain https links to the allowlisted hosts (no credentials, default port). */

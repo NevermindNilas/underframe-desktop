@@ -178,11 +178,14 @@ test('app origin check', () => {
 });
 
 test('external links: https to allowlisted hosts only', () => {
-  for (const u of ['https://www.underframe.site/builds', 'https://underframe.site', 'https://discord.gg/abc', 'https://github.com/x/y']) {
+  for (const u of ['https://www.underframe.site/builds', 'https://underframe.site', 'https://discord.gg/abc', 'https://github.com/x/y',
+    'https://warframe.market/auctions/search?type=riven&weapon_url_name=braton&positive_stats=critical_chance,multishot']) {
     assert.ok(isAllowedExternal(u), u);
   }
   for (const u of ['http://underframe.site', 'https://evil.com', 'https://github.com.evil.com/', 'https://user@github.com/',
-    'https://github.com:8443/', 'file:///C:/Windows', 'javascript:alert(1)', 'app://local/renderer/index.html', '', null]) {
+    'https://github.com:8443/', 'file:///C:/Windows', 'javascript:alert(1)', 'app://local/renderer/index.html', '', null,
+    // Only the site itself: not the API host, not plain http, not a look-alike.
+    'https://api.warframe.market/v1/auctions/search', 'http://warframe.market/', 'https://warframe.market.evil.com/']) {
     assert.ok(!isAllowedExternal(u), String(u));
   }
 });

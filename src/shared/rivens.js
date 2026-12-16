@@ -386,7 +386,11 @@ export function addRivenModifiers(m, riven, targetFaction) {
     const v = effectiveValue(stats[i], riven);
     const lower = key.toLowerCase();
     if (ELEMENT_STATS[key]) { m.elements.push([ELEMENT_STATS[key], v]); continue; }
-    if (PHYSICAL_STATS[key]) { m.physical[PHYSICAL_STATS[key]] += v; continue; }
+    if (PHYSICAL_STATS[key]) {
+      m.physical[PHYSICAL_STATS[key]] += v;
+      if (v > 0) m.tauPhysical?.push(PHYSICAL_STATS[key]);
+      continue;
+    }
     if (SPLICED_BUCKETS[key]) { m[SPLICED_BUCKETS[key]] += v; continue; }
     if (key === 'Status Damage') continue;
     if (isFactionStat(key)) { if (target && key === `Damage vs.${target}`) m.factionDamage += v; continue; }

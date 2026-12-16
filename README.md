@@ -1,6 +1,6 @@
 # Underframe Desktop
 
-A Windows desktop app for planning Warframe gun builds and simulating their
+A desktop app for Windows and Linux for planning Warframe gun builds and simulating their
 damage. It is a friendlier front end for [Underframe](https://www.underframe.site)
 and runs Underframe's damage engine locally, used with the Underframe
 developer's permission.
@@ -12,13 +12,16 @@ Get the latest version from the [Releases page](https://github.com/NevermindNila
 - `Underframe-Desktop-Setup-<version>.exe`: the installer (you can pick the folder; Start menu and desktop shortcuts)
 - `Underframe-Desktop-<version>-Portable.exe`: the portable app, which runs without installing
 
-Windows 10 or 11, 64-bit. The app isn't code-signed, so Windows SmartScreen may warn the first time you run
+- `Underframe-Desktop-<version>-x86_64.AppImage`: Linux. Make it executable and run it; nothing else needs installing
+
+Windows 10 or 11, 64-bit, or 64-bit Linux. The app isn't code-signed, so Windows SmartScreen may warn the first time you run
 it: choose **More info**, then **Run anyway**. Everything runs on your PC: builds and rivens are saved
-locally, and screenshots are read with Windows' own text recognition, never uploaded.
+locally, and screenshots are read on your PC, never uploaded: with Windows' own text recognition or Tesseract, which is
+included in the app (on Windows you choose under Import or on the Riven watch tab; Linux uses Tesseract).
 
 The installed app keeps itself up to date: it asks github.com for a newer release 10 seconds after it starts
 and every 6 hours, downloads it in the background and installs it when you choose **Restart to update** or
-quit the app. About › **Check for updates automatically** turns the checks off; **Check for updates** checks
+quit the app. The AppImage does the same. About › **Check for updates automatically** turns the checks off; **Check for updates** checks
 now. The portable app can't replace itself: it only tells you a newer version is out. Versions from before
 the updater (2026.10.25) need the new installer once.
 
@@ -36,6 +39,10 @@ Versions are named by their release date (`2026.10.25`).
 - Rivens: your own rolls, disposition, rank and polarity, kept in a library of your rivens (import and export), or read
   from a screenshot; the site's riven tools: Slot my riven, Auto riven (the best roll for the build), Rolls data (CSV)
   and a compare of two rivens
+- Riven watch (a second tab): while you cycle a riven in Warframe, reads the Cycle screen from the game window with
+  text recognition on your PC, grades every stat of the current and the new roll (S to F, at disposition 1.2), prices
+  both with asking prices from warframe.market, and says which roll to keep; it also counts the session's cycles and
+  kuva. Nothing is drawn on or hooked into the game; a screenshot works without it (docs/riven-watch-spec.md)
 - External buffs and target statuses, with presets
 - Weapon options: Progenitor bonuses, exalted weapons' ability strength, weapon passives, Incarnon evolutions (a perk
   per evolution, conditional perks at the stacks you set, with the site's defaults); combined fire modes
@@ -43,7 +50,7 @@ Versions are named by their release date (`2026.10.25`).
 - Auto Forma: the fewest Forma that fit the mods and where they go (moving mods to matching slots first),
   with the extra Forma that free more capacity
 - Screenshot import: reads a build from an arsenal screenshot (file, paste, drop or the game window)
-  with Windows' built-in text recognition, on this PC
+  with text recognition on this PC
 - Target presets with level scaling and Steel Path
 - Seeded multi-run simulation (reproducible results)
 - Enemy HP-over-time chart
@@ -56,7 +63,7 @@ Versions are named by their release date (`2026.10.25`).
 Requirements:
 
 - Node.js 22+ and npm
-- Windows to build the installer (`npm run dist`)
+- Windows to build the installer (`npm run dist`), Linux to build the AppImage (`npm run dist:linux`)
 - Access to the private `core` submodule to run the engine (see below)
 
 ### Getting started
@@ -81,6 +88,8 @@ that does not need the engine, but the app cannot load data or run simulations.
 | `npm run build:renderer` | Build the React renderer with Vite into `build/renderer/` |
 | `npm test` | Run the test suite (`node --test`) |
 | `npm run dist` | Build the renderer, then an NSIS installer and a portable exe into `dist/` |
+| `npm run dist:linux` | Build the renderer, then an AppImage into `dist/` (on Linux) |
+| `npm run release:linux` | Build the AppImage and add it to the draft release |
 | `npm run release -- <notes.md>` | Build a release and upload it to GitHub as a draft; `--dry-run` only checks and prints the plan. See [docs/releasing.md](docs/releasing.md) |
 | `npm run update-core` | Refresh `core/` from underframe.site (maintainers with core access); then commit inside `core/` and bump the submodule pointer here |
 
@@ -129,6 +138,11 @@ core/          Private submodule: Underframe engine (.wasm + loader) and data.js
   as a text card.
 - Screenshot import runs Windows.Media.Ocr through a small PowerShell helper
   (`src/main/ocr/`, unpacked from the asar); nothing is uploaded.
+- On Linux the same steps use Tesseract as WebAssembly (`src/main/ocr/tesseract-ocr.js`), with its English data in the
+  app. Card frames and art are erased from the image first (`eraseArt`), or Tesseract misses the names beside them.
+- Under Wayland an app can't see other windows, but Warframe runs through Proton as an X11 window. The app starts
+  itself once more as an X11 client without a window (`src/main/ocr/x11-capture.js`) to capture it. A Warframe that
+  runs as a Wayland window (`PROTON_ENABLE_WAYLAND=1`) can't be captured; importing a screenshot still works.
 - Known limits: guns only (no melee, companions, archguns or kitguns). The stats match
   underframe.site's engine input for every supported gun (docs/port-weapon-stats.md), Incarnon
   perks included (docs/port-incarnon.md).
@@ -144,6 +158,8 @@ core/          Private submodule: Underframe engine (.wasm + loader) and data.js
 | `UF_NO_MICA=1` | Uses the solid background instead of Mica. |
 | `UF_SECOND_MONITOR=1` | Opens the window at x=-3400, y=40. |
 | `UF_NO_CARD_IMAGES=1` | Draws every card as a text card, as without `core/images`. |
+| `UF_WATCH_IMAGE=<file.png>` | With `UF_SMOKE=1` or `UF_SCENES`: Riven watch reads this image as the game window. Without it, automated runs never find a game window. |
+| `UF_MARKET_FIXTURE=<file.json>` | With `UF_SMOKE=1` or `UF_SCENES`: warframe.market answers come from this file (keys are API paths with their query; see `fixtureFetch` in `src/main/market.js`). Without it, automated runs never call warframe.market and prices are offline. |
 | `UF_SMOKE_OCR_IMAGE=<file>` | With `UF_SMOKE=1`: also runs real screenshot recognition on a local screenshot. |
 | `UF_UPDATE_FEED=http://127.0.0.1:<port>/` | Packaged app only: checks this local update feed (a folder with `latest.yml` and the installer it names) instead of GitHub, and prints each update state as `UF_UPDATE_STATE <json>`. Only `http://127.0.0.1` and `http://localhost` URLs are accepted. |
 | `UF_UPDATE_TEST_RESTART=1` | With `UF_UPDATE_FEED`: installs a downloaded update straight away, as **Restart to update** does. |

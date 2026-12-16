@@ -50,7 +50,12 @@ export const SHORTCUTS = [
     ['Del', 'Remove the focused pin'],
     ['Up / Down, Enter (weapon stats)', 'Move between stats; find mods that raise one'],
   ]],
+  ['Riven watch', [
+    ['Ctrl+V', 'Read a riven from the screenshot on the clipboard'],
+    ['Ctrl+1', 'Back to the Builds tab'],
+  ]],
   ['Navigation', [
+    ['Ctrl+Tab / Ctrl+Shift+Tab', 'Switch between the Builds and Riven watch tabs'],
     ['Ctrl+B', 'Show or hide the builds pane'],
     ['F6 / Shift+F6', 'Next or previous pane'],
     ['Ctrl+M', 'Move to notifications (Esc returns)'],

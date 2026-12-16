@@ -16,7 +16,7 @@ import {
   arcaneRequirementMet, arcaneMaxRank, arcaneSlotCount, arcanesFor, defaultArcaneOptions, normalizeArcaneEntry, resolveArcanes,
 } from './arcanes.js';
 import { mergeExternalTotals, reduceExternalBuffs } from './external-buffs.js';
-import { indexConditionalMods, modConditionalControls, modStacksText, resolveModConditionals } from './conditional-mods.js';
+import { indexConditionalMods, resolveModConditionals, withoutMercy } from './conditional-mods.js';
 import { baseModeName, combinedModes, modesFired, resolveModeId } from './fire-modes.js';
 import { resolveWeaponPassives } from './weapon-passives.js';
 import { capacityOf, effectiveSlotPolarities, innateSlotPolarities, normalizePolarity, slotDrain } from './capacity.js';
@@ -41,9 +41,10 @@ export const REFINEMENT_ITERATIONS = 10;
 export const RIVEN_NAME = 'Riven Mod';
 /** Added when the target's headshot flag is off: they only work on headshots. */
 export const HEADSHOT_ONLY = Object.freeze(['Galvanized Scope', 'Galvanized Crosshairs', 'Primary Deadhead', 'Secondary Deadhead']);
-/** Mods that add Radiation or Magnetic outright: not elemental-composition candidates, but greedy candidates. */
+/** Mods that add Corrosive, Radiation or Magnetic outright: not elemental-composition candidates, but greedy candidates. */
 export const DIRECT_COMBINED_MODS = Object.freeze([
-  'Accelerated Isotope', 'Atomic Fallout', 'Containment Breach', 'Critical Meltdown', 'Focus Radon', 'Magnetic Capacity', 'Magnetic Claws',
+  'Accelerated Isotope', 'Atomic Fallout', 'Caustic Ammo Chain', 'Caustic Edge', 'Caustic Furor', 'Caustic Ravage', 'Caustic Reach',
+  'Caustic Scope', 'Caustic Trigger', 'Containment Breach', 'Critical Meltdown', 'Focus Radon', 'Magnetic Capacity', 'Magnetic Claws',
   'Magnetic Might', 'Magnetic Rush', 'Magnetic Strafe', 'Magnetized Core', 'Magnetized Cycle', 'Radiated Reload', 'Radon Claws',
 ]);
 /** Admitted to the greedy pool even without a DPS stat (if they fit the weapon). */
@@ -245,7 +246,7 @@ export function elementSignature(env, mods, progenitor = env.progenitor) {
 
 /** A candidate's conditional mods at their stacks, with the weapon's passives. */
 function conditionalsFor(env, mods) {
-  const c = resolveModConditionals(mods, env.weapon, env.data);
+  const c = resolveModConditionals(withoutMercy(mods, env.data), env.weapon, env.data);
   return { ...c, totals: mergeExternalTotals(c.totals, env.passiveTotals ?? null) };
 }
 
@@ -1046,23 +1047,6 @@ function exilusCandidates(data, weapon) {
     byWeapon.set(weapon, (data.mods ?? []).filter(m => names.has(m['Local Name']) && fitsWeapon(m, weapon) && !addsElement(m) && gainsDpsStat(m)));
   }
   return byWeapon.get(weapon);
-}
-
-/**
- * The conditional mods (Galvanized and the like) among `mods` and the stacks they were scored at, each once, in slot
- * order: "Galvanized Chamber at 5 stacks (On Kill)", "Laser Sight on (On Headshot)".
- */
-export function conditionalModStacks(data, mods) {
-  const seen = new Set();
-  const out = [];
-  for (const m of mods ?? []) {
-    const c = m && !seen.has(m.name) ? modConditionalControls(m.name, data) : null;
-    if (!c) continue;
-    seen.add(m.name);
-    const text = modStacksText(m, data);
-    out.push(`${m.name} ${c.max === 1 ? text.toLowerCase() : `at ${text}`}${c.trigger ? ` (${c.trigger})` : ''}`);
-  }
-  return out;
 }
 
 /** Same stats at max rank (type, element and value), for the conditional -> plain swap. */

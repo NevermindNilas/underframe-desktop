@@ -204,7 +204,8 @@ test('pools: the default blacklist, rivens, Exilus, compatibility and the Cannon
   for (const n of data.blacklist) assert.ok(!all.has(n), `${n} is blacklisted`);
   assert.ok(!all.has('Semi-Rifle Cannonade'), 'Braton Prime does not take Semi-Cannonade mods');
   assert.ok(names(env.pools.greedy).includes('Serration'));
-  assert.deepEqual(names(env.pools.elemental).sort(), ['Hellfire', 'High Voltage', 'Infected Clip', 'Malignant Force', 'Primed Cryo Rounds', 'Rime Rounds', 'Stormbringer', 'Thermite Rounds', 'Wildfire']);
+  assert.deepEqual(names(env.pools.elemental).sort(), ['Focus Fire', 'Hellfire', 'High Voltage', 'Infected Clip', 'Malignant Force', 'Primed Cryo Rounds', 'Rime Rounds', 'Sensate Rounds', 'Stormbringer', 'Thermite Rounds', 'Wildfire']);
+  assert.ok(names(env.pools.greedy).includes('Caustic Trigger'), 'direct Corrosive mods fill');
   assert.ok(names(env.pools.greedy).includes('Vile Precision'), 'Exilus mods may go in a normal slot');
   assert.ok(!names(env.pools.refinement).includes('Vile Precision'), 'but are never refinement swaps');
   assert.ok(names(env.pools.greedy).includes('Magnetic Capacity') && !names(env.pools.elemental).includes('Magnetic Capacity'), 'direct Magnetic mods fill, they do not compose');
@@ -276,7 +277,7 @@ test('Cost Control: the plan lists the Forma it needs, and the build\'s own Form
   assert.ok(p10 === null || p10.added <= 2, 'with 10 allowed, at most 2 more');
 });
 
-test('nothing to fill: every slot kept and the arcane kept; conditional mods are named with their stacks', { skip }, () => {
+test('nothing to fill: every slot kept and the arcane kept', { skip }, () => {
   const { ctx, data } = real();
   const weapon = ctx.weaponByName.get('Braton Prime');
   const mods = [...['Serration', 'Point Strike', 'Vital Sense', 'Hellfire', 'Infected Clip', 'Stormbringer', 'Split Chamber', 'Galvanized Chamber'].map(n => ({ name: n, rank: 5 })), null];
@@ -294,9 +295,6 @@ test('nothing to fill: every slot kept and the arcane kept; conditional mods are
   const beam = { mods, arcanes: [{ name: 'Primary Merciless' }] };
   assert.equal(AB.nothingToFill(beam, amprex, all, true, data), false, 'the Exilus slot can be tried');
   assert.equal(AB.nothingToFill({ ...beam, mods: [...mods.slice(0, 8), { name: 'Sinister Reach', rank: 5 }] }, amprex, all, true, data), true);
-  assert.deepEqual(AB.conditionalModStacks(data, mods),['Galvanized Chamber at 5 stacks (On Kill)']);
-  const lower = mods.map(m => (m?.name === 'Galvanized Chamber' ? { ...m, stacks: 2 } : m));
-  assert.deepEqual(AB.conditionalModStacks(data, [...lower, { name: 'Laser Sight', rank: 3 }]), ['Galvanized Chamber at 2 stacks (On Kill)', 'Laser Sight on (On Headshot)']);
 });
 
 // ---------- the search, with a fake scorer ----------

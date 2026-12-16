@@ -230,8 +230,8 @@ function chooseImage() {
   });
 }
 
-/** The image to read: a file from the dialog, the clipboard's, or (smoke) given bytes. */
-async function imageFrom(source, bytes = null) {
+/** The image to read: a file from the dialog, the clipboard's, or (smoke) given bytes. Riven watch reads with it too. */
+export async function imageFrom(source, bytes = null) {
   if (bytes) return new Blob([bytes], { type: 'image/png' });
   if (source === 'clipboard') {
     const r = await uf.ocr?.clipboardImage?.();
@@ -278,7 +278,7 @@ export async function readRivenScreenshot({ source = 'file', two = false, bytes 
     ocr = { error: { code: e?.code ?? 'bad-image', message: errorText(e) } };
   }
   if (!ocr || ocr.error) {
-    notify({ intent: 'error', title: "Couldn't read the screenshot.", body: ocr?.error?.message ?? 'Windows text recognition failed.' });
+    notify({ intent: 'error', title: "Couldn't read the screenshot.", body: ocr?.error?.message ?? 'Text recognition failed.' });
     return false;
   }
   const s = store.get();

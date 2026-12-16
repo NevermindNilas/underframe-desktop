@@ -1,4 +1,5 @@
-// Screenshot OCR in the main process: Windows.Media.Ocr through a PowerShell 5.1 helper, run without a shell.
+// Screenshot OCR in the main process: Windows.Media.Ocr through a PowerShell 5.1 helper, run without a shell, or
+// Tesseract (tesseract-ocr.js): the player's choice on Windows, the only one on other systems (engine.js).
 // The image is decoded and preprocessed with Electron's nativeImage, written to a private temp folder that is
 // always removed afterwards, and recognised in two stages (the whole image, then crops placed from what the
 // first pass found). The rank pips under each mod card are measured from the pixels. Every box in the result
@@ -11,21 +12,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  MAX_IMAGE_BYTES, brightTextFilter, findCardAnchors, mapBox, measurePips, planDetailPasses, planFullPass, screenGeometry,
+  MAX_IMAGE_BYTES, UI_WIDTHS_PER_TEXT_HEIGHT, brightTextFilter, eraseArt, findCardAnchors, mapBox, measurePips, planDetailPasses, planFullPass, screenGeometry,
   sniffImageType, toBuffer,
 } from './preprocess.js';
+import { TESSERACT, resolveEngine } from './engine.js';
+import { OcrError } from './ocr-error.js';
+import { LAYOUT, createTesseractOcr } from './tesseract-ocr.js';
+
+export { OcrError };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** Per helper run; a 4K screenshot takes about 0.5 s per image on a desktop CPU. */
 export const OCR_TIMEOUT_MS = 30_000;
-
-export class OcrError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
 
 /** The helper script on disk. PowerShell cannot read inside app.asar, so packaged builds unpack it. */
 export function helperScriptPath() {
@@ -35,7 +34,7 @@ export function helperScriptPath() {
 }
 
 /** Windows PowerShell 5.1 by absolute path, so a powershell.exe earlier on PATH is never picked up. */
-function powershellPath() {
+export function powershellPath() {
   const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
   return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
@@ -70,8 +69,8 @@ function runHelper(files, { timeoutMs = OCR_TIMEOUT_MS } = {}) {
   });
 }
 
-/** The pass image as PNG bytes: crop, scale, then the optional text filter. */
-function renderPass(source, pass) {
+/** The pass image as PNG bytes: crop, scale, then the optional text filter (with the card art erased for Tesseract). */
+function renderPass(source, pass, ui, engine) {
   const { region, scale } = pass;
   const size = source.getSize();
   let img = source;
@@ -79,9 +78,35 @@ function renderPass(source, pass) {
   if (scale !== 1) img = img.resize({ width: Math.round(region.width * scale), height: Math.round(region.height * scale), quality: 'best' });
   if (pass.filter === 'bright-text') {
     const s = img.getSize();
-    img = nativeImage.createFromBitmap(brightTextFilter(img.toBitmap(), pass.threshold ? { threshold: pass.threshold } : {}), { width: s.width, height: s.height });
+    const text = brightTextFilter(img.toBitmap(), pass.threshold ? { threshold: pass.threshold } : {});
+    if (engine === TESSERACT && pass.name === 'slots') eraseArt(text, s.width, s.height, textHeightOf(ui, pass));
+    img = nativeImage.createFromBitmap(text, { width: s.width, height: s.height });
   }
   return img.toPNG();
+}
+
+/** A text line's height in a pass image, for a screen whose layout is `ui` wide. */
+const textHeightOf = (ui, pass) => ui / UI_WIDTHS_PER_TEXT_HEIGHT * pass.scale;
+
+/** The Tesseract recogniser, shared by screenshots and Riven watch (one worker at a time). */
+let tesseract = null;
+
+export function tesseractOcr() {
+  tesseract ??= createTesseractOcr({ log: line => console.warn(line) });
+  return tesseract;
+}
+
+/** Recognise image files with the engine. */
+async function recognizeFiles(files, passes, ui, { timeoutMs, engine }) {
+  if (engine !== TESSERACT) return runHelper(files, { timeoutMs });
+  const images = [];
+  for (const [i, file] of files.entries()) {
+    const title = passes[i].name === 'title';
+    images.push(await tesseractOcr().recognize(file, {
+      timeoutMs, layout: title ? LAYOUT.block : LAYOUT.sparse, textHeight: ui && !title ? textHeightOf(ui, passes[i]) : null,
+    }));
+  }
+  return { language: images[0]?.language ?? null, images };
 }
 
 let queue = Promise.resolve();
@@ -89,11 +114,12 @@ let queue = Promise.resolve();
 /**
  * Recognise a PNG or JPEG screenshot. Resolves to
  * {
- *   width, height, language,
+ *   width, height, engine, language,
  *   lines: [{ text, pass: 'full' | 'slots' | 'title', words: [{ text, x, y, w, h }] }],
  *   cards: [{ x, y, pips: { lit, spacing, y, first, last, total } | null }],  // x, y: a card name's centre and top
  *   passes: [{ name, region, scale }], ms: { total, ocr }
  * }
+ * `options.engine`: 'windows' or 'tesseract' (engine.js); the platform's default when not given or not there.
  * Only one recognition runs at a time; later calls wait their turn.
  * Rejects with an OcrError whose `code` is one of: unsupported-platform, too-large, bad-image, ocr-unavailable,
  * no-ocr-language, image-too-large, ocr-failed, timeout.
@@ -104,9 +130,9 @@ export function recognizeScreenshot(input, options = {}) {
   return run;
 }
 
-async function recognizeNow(input, { timeoutMs = OCR_TIMEOUT_MS, debugDir = null } = {}) {
+async function recognizeNow(input, { timeoutMs = OCR_TIMEOUT_MS, debugDir = null, engine: wanted = null } = {}) {
   const started = Date.now();
-  if (process.platform !== 'win32') throw new OcrError('unsupported-platform', 'Screenshot recognition uses Windows OCR and only works on Windows.');
+  const engine = resolveEngine(wanted);
   const bytes = toBuffer(input);
   if (!bytes || bytes.length === 0) throw new OcrError('bad-image', 'No image was given.');
   if (bytes.length > MAX_IMAGE_BYTES) throw new OcrError('too-large', 'The image is larger than 25 MB.');
@@ -118,15 +144,15 @@ async function recognizeNow(input, { timeoutMs = OCR_TIMEOUT_MS, debugDir = null
   const dir = await mkdtemp(path.join(app?.getPath ? app.getPath('temp') : os.tmpdir(), 'uf-ocr-'));
   let ocrMs = 0;
   try {
-    const recognise = async passes => {
+    const recognise = async (passes, ui = null) => {
       const files = [];
       for (const [i, pass] of passes.entries()) {
         const file = path.join(dir, `${i}-${pass.name}.png`);
-        await writeFile(file, renderPass(source, pass));
+        await writeFile(file, renderPass(source, pass, ui, engine));
         files.push(file);
       }
       const t0 = Date.now();
-      const out = await runHelper(files, { timeoutMs });
+      const out = await recognizeFiles(files, passes, ui, { timeoutMs, engine });
       ocrMs += Date.now() - t0;
       return out;
     };
@@ -141,11 +167,11 @@ async function recognizeNow(input, { timeoutMs = OCR_TIMEOUT_MS, debugDir = null
     const lines = toLines(first.images[0], full);
 
     const detail = planDetailPasses(width, height, lines);
-    const second = await recognise(detail);
-    detail.forEach((pass, i) => lines.push(...toLines(second.images[i], pass)));
-
     // The layout's scale: a crop's comes from its text (screenGeometry).
     const geometry = screenGeometry(width, height, lines.filter(l => l.pass === 'full'));
+    const second = await recognise(detail, geometry.ui);
+    detail.forEach((pass, i) => lines.push(...toLines(second.images[i], pass)));
+
     const bitmap = source.toBitmap();
     const cards = findCardAnchors(width, height, lines.filter(l => l.pass === 'slots'), geometry)
       .map(anchor => ({ ...anchor, pips: measurePips(bitmap, width, height, anchor, geometry) }));
@@ -153,6 +179,7 @@ async function recognizeNow(input, { timeoutMs = OCR_TIMEOUT_MS, debugDir = null
     return {
       width,
       height,
+      engine,
       language: first.language,
       lines,
       cards,

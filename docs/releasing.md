@@ -31,6 +31,18 @@ GitHub provider), so what is attached to a release, and how it is named, matters
    and the five files, then **Edit** › **Publish release**, or `gh release edit v<version> --draft=false`.
    Publishing creates the tag.
 
+### The Linux build
+
+The AppImage can only be built on Linux, so it is added to the draft before step 6, from the same commit:
+
+1. On Linux, in a clone with `core/` and its own `npm ci` (not a `node_modules` installed on Windows), check out the
+   commit the draft was made from.
+2. `npm run release:linux -- --dry-run`, then `npm run release:linux`. It builds
+   `Underframe-Desktop-<version>-x86_64.AppImage`, uploads it to the draft with `latest-linux.yml`, and adds its checksum
+   to `SHA256SUMS.txt` and the notes.
+
+A release without `latest-linux.yml` is skipped by installed AppImages, so leaving Linux out of a release is fine.
+
 Installed copies find the new release 10 seconds after they start or at their next 6-hourly check.
 
 ## Keep in mind

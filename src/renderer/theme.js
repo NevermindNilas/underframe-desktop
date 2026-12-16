@@ -4,7 +4,7 @@
 import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
 
 export const TEXT_FONT = '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-export const DISPLAY_FONT = '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", sans-serif';
+export const DISPLAY_FONT = '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
 
 /** WinUI solid base colours (the window behind everything when Mica is off). */
 export const SHELL_BACKGROUND = { light: '#F3F3F3', dark: '#202020' };

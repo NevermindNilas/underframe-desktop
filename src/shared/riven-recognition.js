@@ -73,9 +73,14 @@ const boxOf = words => {
 };
 
 /**
- * Text lines of one pass, each a { text, box, h } with its words' median height. Lines OCR split on one row are kept
- * apart when far apart (two cards side by side), joined when close.
+ * Text lines of one pass, each a { text, box, h, words } with its words' median height. Lines OCR split on one row are
+ * kept apart when far apart (two cards side by side), joined when close. Riven watch lays its cards out from these
+ * (docs/riven-watch-spec.md 2.1).
  */
+export function ocrRows(lines) {
+  return rows(lines);
+}
+
 function rows(lines) {
   const out = [];
   for (const l of lines) {
@@ -92,8 +97,28 @@ function rows(lines) {
   }
   return out.map(ws => {
     const hs = ws.map(w => w.h).sort((a, b) => a - b);
-    return { text: ws.map(w => w.text).join(' '), box: boxOf(ws), h: hs[hs.length >> 1] };
+    return { text: ws.map(w => w.text).join(' '), box: boxOf(ws), h: hs[hs.length >> 1], words: ws };
   });
+}
+
+/**
+ * A stat row's text with OCR's look-alikes folded (docs/riven-watch-spec.md 2.1): the bow note after Fire Rate, "|",
+ * a lock icon read as "O", "0" or "@" before a locked trait, "%" read as "0/0", "xl .32" for x1.32, a number split
+ * in two ("+1 15.4%") and "xO.88" for x0.88.
+ */
+export function cleanStatText(raw) {
+  return String(raw ?? '')
+    .replace(/[|]/g, ' ')
+    .replace(/\(?\s*[x×]\s*2\s*for\s*bows\s*\)?/gi, ' ')
+    // The bow note wrapped onto the next row: its first half ends this one ("+67.2% Fire Rate (x2 for").
+    .replace(/\(\s*[x×]\s*2\s*for\s*$/i, ' ')
+    .replace(/^\s*[O0@©®]\s*(?=[+\-−–—x×X]\s*\d)/, '')
+    // An element's icon before its name, read as marks and stray letters ("+106% :e.'Toxin", "+90% 'Heat").
+    .replace(/(\d\s?(?:%|m\b|s\b)?)\s*(?:[^\w\s+\-−–—%]|[a-z]{1,2}(?=[^\w\s%]))+\s*(?=[A-Z][a-z])/g, '$1 ')
+    .replace(/(\d)\s?[0oO°]\s?\/\s?[0oO°](?![\d])/g, '$1%')
+    .replace(/(^|[^a-z])([x×])\s*[li!1]\s*([.,])\s*(\d)/gi, '$1$21$3$4')
+    .replace(/([+\-−–—])\s*(\d{1,2})\s+(\d{1,2})([.,]\d)/g, (m, sign, a, b, rest) => (a.length + b.length <= 3 ? `${sign}${a}${b}${rest}` : m))
+    .replace(/(^|[^a-z])([x×X]?\s*)[Oo]([.,]\d)/g, '$1$20$3');
 }
 
 /**
@@ -104,8 +129,8 @@ function statLines(cardRows) {
   const sorted = cardRows.slice().sort((a, b) => a.box.cy - b.box.cy || a.box.x - b.box.x);
   const found = [];
   sorted.forEach((r, i) => {
-    // OCR's look-alikes: "xO.88" for x0.88, and the bow note after Fire Rate ("(x2 for Bows)") is not a value.
-    const text = r.text.replace(/[|]/g, ' ').replace(/\(?\s*[x×]\s*2\s*for\s*bows\s*\)?/gi, ' ').replace(/(^|[^a-z])([x×X]?\s*)[Oo]([.,]\d)/g, '$1$20$3');
+    // OCR's look-alikes ("xO.88" for x0.88, "0/0" for "%", ...); the bow note after Fire Rate is not a value.
+    const text = cleanStatText(r.text);
     const hits = [...text.matchAll(VALUE_RE)];
     hits.forEach((m, k) => {
       const start = m.index + m[1].length;
@@ -186,13 +211,14 @@ function cards(allRows, width, { two = false } = {}) {
  * The rivens in an OCR result, for `weapon`: [{ riven, stats: [{ key, label, shown, effective, score }], family,
  * otherFamily, unread: [text] , box }]. `two` reads two cards side by side (the compare). Each riven is a clean slot
  * object at disposition 1.2 and rank 8 with at most 3 positives and 1 negative; a card with fewer than two stats read
- * gives no riven.
+ * gives no riven. Each stat row also says whether it is the riven's `negative`. `passes` names the OCR passes whose
+ * lines are read ('full' by default; Riven watch reads its own 'riven' pass).
  * @param {object} ocr { width, height, lines: [{ text, pass, words: [{ text, x, y, w, h }] }] }
  */
-export function recognizeRivens(ocr, data, weapon, { two = false } = {}) {
+export function recognizeRivens(ocr, data, weapon, { two = false, passes = ['full'] } = {}) {
   const vocab = statVocabulary(data, weapon);
   const family = rivenFamily(weapon?.name);
-  const lines = (ocr?.lines ?? []).filter(l => (l.pass ?? 'full') === 'full' && l.words?.length);
+  const lines = (ocr?.lines ?? []).filter(l => passes.includes(l.pass ?? 'full') && l.words?.length);
   const allRows = rows(lines);
   const disposition = RIVEN_DEFAULT_DISPOSITION;
   const rank = RIVEN_MAX_RANK;
@@ -203,7 +229,8 @@ export function recognizeRivens(ocr, data, weapon, { two = false } = {}) {
     const stats = [];
     for (const hit of statLines(card)) {
       const m = matchRivenStat(hit.label, vocab);
-      if (!m) { if (/[a-z]{3}/i.test(hit.label)) unread.push(`${hit.sign}${hit.number}${hit.unit} ${hit.label}`.trim()); continue; }
+      // A sign and a unit make it a stat line even when little is left of its name ("+138.6% Mu"): never drop one silently.
+      if (!m) { if (/[a-z]{3}/i.test(hit.label) || (/^[+\-−–—]$/.test(hit.sign) && hit.unit)) unread.push(`${hit.sign}${hit.number}${hit.unit} ${hit.label}`.trim()); continue; }
       if (stats.some(s => s.key === m.key)) continue;
       // `negative` is the riven's negative (bad) stat: a minus, except on recoil, where a plus is the bad roll.
       const read = signOf(hit.sign);
@@ -234,7 +261,7 @@ export function recognizeRivens(ocr, data, weapon, { two = false } = {}) {
     };
     out.push({
       riven,
-      stats: kept.map(s => ({ key: s.key, label: s.label, shown: `${s.hit.sign}${s.hit.number}${s.hit.unit}`, effective: s.effective, score: s.score })),
+      stats: kept.map(s => ({ key: s.key, label: s.label, shown: `${s.hit.sign}${s.hit.number}${s.hit.unit}`, effective: s.effective, negative: s.negative, score: s.score })),
       unread,
       family,
       otherFamily: namedFamily && namedFamily !== family ? namedFamily : null,

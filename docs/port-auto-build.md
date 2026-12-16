@@ -726,7 +726,7 @@ The default run is about 3-4× faster than section 10 estimated. The 5 s search 
 ### 12.6 Gaps
 
 - No melee, companions, archguns or kitguns (section 8). ~~Incarnon evolutions~~: ported, perks included (docs/port-incarnon.md).
-- ~~Galvanized and other conditional mods are scored on their base stats only~~: fixed (docs/port-weapon-stats.md 3). Candidates are scored at max stacks and kept slots at their own stacks, as on the site; the result names them with their stacks ("Scored with Galvanized Chamber at 5 stacks (On Kill), as underframe.site does").
+- ~~Galvanized and other conditional mods are scored on their base stats only~~: fixed (docs/port-weapon-stats.md 3). Candidates are scored at max stacks and kept slots at their own stacks, as on the site. The result used to name them with their stacks; that line was removed (2026-10-27): the slot shows the stacks after Apply.
 - ~~Weapon-specific elemental augments are not forced in~~: fixed. The weapon's elemental augments (a weapon-family augment whose conditional adds an element: Biotic Rounds on the AX-52) go in at max rank and are kept, and the log says so.
 - Progenitor bonuses, combined fire modes and weapon passives count in every candidate, as in the Readout (docs/port-weapon-stats.md).
 - With Cost Control off (the read-only Default, as on the site) the result can be over capacity; the result view says so in a warning above the changes, and Apply reads "Apply (29 over capacity)".

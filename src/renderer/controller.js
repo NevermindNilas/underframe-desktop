@@ -1,6 +1,7 @@
 // App controller: loads data and the engine, owns the app state and every action the UI can take.
 // No React here: components read the store with useSyncExternalStore and call these actions.
 import { createStore } from './store.js';
+import { normalizeEngine } from './ocr-engine.js';
 import { uf } from './platform.js';
 import { createEngineClient } from './engine-client.js';
 import { createAppStateCache } from './app-state-cache.js';
@@ -23,6 +24,9 @@ import { fmtInt } from './format.js';
 import { gainText } from './auto-build-format.js';
 import * as RTF from './riven-tools-flow.js';
 import * as AF from './auto-forma-flow.js';
+import * as RWF from './riven-watch-flow.js';
+import { emptySession } from '../shared/riven-watch.js';
+import { APP_TABS, normalizeRankPref } from './riven-watch-view.js';
 
 const PINS_KEY = 'uf.pins';
 const BASELINE_KEY = 'uf.pinBaseline';
@@ -58,6 +62,13 @@ const DEFAULT_UI = {
   // Text cards everywhere instead of card images (the gallery's Size menu).
   textCards: false,
   ocrPrivacySeen: false,
+  // The text recognition that reads screenshots and the game (ocr-engine.js); null: the system's default.
+  ocrEngine: null,
+  // The top-level tab (docs/riven-watch-spec.md 1): 'builds' | 'riven-watch'.
+  appTab: 'builds',
+  // Riven watch's rank ('auto' or 0-8) and whether it looks prices up on warframe.market.
+  rivenWatchRank: 'auto',
+  rivenWatchPrices: true,
 };
 
 export const WHY_TABS = ['health', 'hits', 'notes'];
@@ -90,10 +101,15 @@ function loadUi() {
   delete ui.compareOpen;
   if (ui.galleryCardSize != null && !(ui.galleryCardSize in GALLERY_SIZES)) ui.galleryCardSize = null;
   ui.textCards = Boolean(ui.textCards);
+  if (!APP_TABS.includes(ui.appTab)) ui.appTab = 'builds';
+  ui.rivenWatchRank = normalizeRankPref(ui.rivenWatchRank);
+  ui.rivenWatchPrices = ui.rivenWatchPrices !== false;
+  ui.ocrEngine = normalizeEngine(ui.ocrEngine);
   return ui;
 }
 
 const automated = Boolean(uf.smoke || uf.scenes);
+const initialUi = automated ? { ...DEFAULT_UI, ocrEngine: normalizeEngine(null) } : loadUi();
 
 export const store = createStore({
   phase: 'loading',
@@ -126,7 +142,7 @@ export const store = createStore({
   pins: automated ? [] : M.sanitizePins(storageGet(PINS_KEY, [])),
   baselineId: automated ? null : storageGet(BASELINE_KEY, null),
   sweep: null,
-  ui: automated ? { ...DEFAULT_UI } : loadUi(),
+  ui: initialUi,
   // The slot the Picker equips into: 0-8 (8 = Exilus), M.ARCANE_SLOT, or null (the first empty slot).
   selectedSlot: null,
   // Whether the Loadout is picking (the Picker in the lower area, the slots as a strip) or at rest.
@@ -149,6 +165,13 @@ export const store = createStore({
   rivenLibrary: { version: 1, rivens: [] },
   // The riven tools dialog (Slot my riven, Auto riven, Rolls data, the compare): see riven-tools-flow.js.
   rivenTool: null,
+  // Riven watch (docs/riven-watch-spec.md 2.3): the watcher's state, the frame on screen, the session, the rank and the
+  // prices; see riven-watch-flow.js. Watching is off at every start.
+  rivenWatch: {
+    on: false, status: 'off', error: null, lastReadAt: null, frame: null, frameAt: null, session: emptySession(),
+    rank: initialUi.rivenWatchRank, rankUsed: { rank: 8, from: 'default' }, pricesOn: initialUi.rivenWatchPrices, prices: {},
+    catalog: { status: 'idle', weapons: [], error: null, at: 0 }, imageBusy: false,
+  },
   // The Auto Forma dialog ({ options } or null): see auto-forma-flow.js.
   autoForma: null,
   // Auto build (docs/port-auto-build.md): the dialog, the run ({ status, percent, step, detail, runs, elapsedMs, result,
@@ -1470,6 +1493,42 @@ export const actions = {
   exportRivenLibrary() { return RTF.exportRivenLibrary(); },
   importRivenLibrary(opts) { return RTF.importRivenLibrary(opts); },
 
+  // The top-level tab and Riven watch (docs/riven-watch-spec.md; riven-watch-flow.js).
+  /** Show the Builds or the Riven watch tab (a persisted preference). `focus` moves focus to the tab itself. */
+  setAppTab(tab, { focus = false } = {}) {
+    if (!APP_TABS.includes(tab)) return;
+    const s = store.get();
+    if (s.ui.appTab !== tab) {
+      if (tab !== 'builds') {
+        // Build surfaces that float over the workspace close with it.
+        if (s.pickup) actions.cancelPickup();
+        if (s.overlayLibraryOpen) store.set({ overlayLibraryOpen: false });
+      }
+      setUi({ appTab: tab });
+    }
+    if (focus) focusLater(`app-tab-${tab}`);
+  },
+  /** Pick the text recognition for imports and Riven watch. A watch paused on the old one's errors goes on with it. */
+  async setOcrEngine(engine) {
+    if (normalizeEngine(engine) !== engine) return;
+    setUi({ ocrEngine: engine });
+    try { await uf.ocr.setEngine(engine); } catch (e) {
+      notify({ intent: 'error', title: "Couldn't change the text recognition.", body: errorText(e) });
+      return;
+    }
+    RWF.engineChanged();
+  },
+  startRivenWatch() { return RWF.startWatch(); },
+  stopRivenWatch() { return RWF.stopWatch(); },
+  readRivenWatchNow() { return RWF.readNow(); },
+  readRivenWatchImage(opts) { return RWF.readImage(opts); },
+  setRivenWatchRank(rank) { RWF.setRank(rank); },
+  setRivenWatchPrices(on) { RWF.setPricesOn(on); },
+  refreshRivenWatchPrice(side) { return RWF.refreshPrice(side); },
+  saveRivenWatchRiven(side) { return RWF.saveToLibrary(side); },
+  testRivenWatchInBuild() { return RWF.testInBuild(); },
+  clearRivenWatchHistory() { return RWF.clearHistory(); },
+
   /**
    * Open the riven dialog for a mod slot: it edits the riven in the slot, else creates one there. Refused (and said)
    * on a weapon that takes no riven, in the Exilus slot, or when another slot holds the build's riven.
@@ -2322,6 +2381,7 @@ export async function boot({ onReady } = {}) {
     timings.readyMs = Math.round(performance.now() - t0);
 
     uf.appInfo().then(appInfo => store.set({ appInfo }), () => {});
+    if (store.get().ui.ocrEngine) uf.ocr?.setEngine?.(store.get().ui.ocrEngine)?.catch?.(() => {});
     uf.updates?.onState?.(setUpdateState);
     uf.updates?.state?.().then(setUpdateState, () => {});
     uf.checkUpstream().then(upstream => {
